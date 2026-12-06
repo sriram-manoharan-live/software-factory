@@ -143,12 +143,15 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.match(last(), /"teamKey": "SRI"/)
 
   // watch + projects
+  assert.equal(await run('watch', '--check'), 0)
+  assert.equal(last(), 'new: Demo')
   await run('watch', '--dry-run')
   assert.equal(last(), 'would bootstrap Demo (p1)')
   await run('watch')
   assert.match(last(), /bootstrapped Demo → octo\/demo/)
   await run('watch')
   assert.equal(last(), 'no new started projects')
+  assert.equal(await run('watch', '--check'), 1)
   await run('projects')
   assert.match(last(), /^bootstrapped +Demo +octo\/demo +\(p1\)$/)
   await run('project', 'bootstrap', 'p1', '--no-planner', '--json')

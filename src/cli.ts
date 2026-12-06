@@ -44,7 +44,7 @@ Setup
 
 Projects
   sf projects                       List factory projects
-  sf watch [--dry-run]              Bootstrap Linear projects newly in "started" status
+  sf watch [--dry-run|--check]      Bootstrap Linear projects newly in "started" status
   sf project create <name> [--description <text>]   Create a Linear project (needs API key)
   sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
   sf plan validate <plan.json>
@@ -129,6 +129,11 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
 
     case 'watch': {
       const fresh = await detectNewProjects(d)
+      // --check: for automation prechecks; exit 0 only when there is something to bootstrap.
+      if (flags.check) {
+        print(fresh.length ? `new: ${fresh.map((p) => p.name).join(', ')}` : 'no new started projects')
+        return fresh.length ? 0 : 1
+      }
       if (!fresh.length) print('no new started projects')
       for (const p of fresh) {
         if (flags['dry-run']) print(`would bootstrap ${p.name} (${p.id})`)
