@@ -70,8 +70,11 @@ function renderProject() {
   const p = v.project
   const head = el('div', { class: 'phead' },
     el('div', {}, el('h1', {}, p.name),
-      el('div', { class: 'muted' }, p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, p.repo) : 'no repo yet', ' · ',
-        p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'Linear project') : '', ` · ${v.levels.length} stages · ${v.tickets.length} tickets`)),
+      el('div', { class: 'muted' }, ...[
+        p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, p.repo) : 'no repo yet',
+        p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'Linear project') : null,
+        `${v.levels.length} stage${v.levels.length === 1 ? '' : 's'} · ${v.tickets.length} ticket${v.tickets.length === 1 ? '' : 's'}`
+      ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
       el('button', { class: 'btn primary', disabled: !v.ready.length, on: { click: async () => { const r = await call('POST', `/api/projects/${p.id}/start-ready`, {}); toast(`Started ${r.started.join(', ') || 'nothing'}`); refresh() } } }, `▶ Start ready (${v.ready.length})`),
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))

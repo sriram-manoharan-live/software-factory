@@ -188,6 +188,11 @@ test('orca: repos, worktrees, terminals, agents', () => {
   assert.equal(w.terminals[split].command, 'sf conduct')
   const bare = new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 0, stdout: '{"ok":true,"result":{}}', stderr: '' }))
   assert.equal(bare.splitTerminal('t', 'c'), '')
+  const termShape = new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 0, stdout: '{"ok":true,"result":{"terminal":{"handle":"h8"}}}', stderr: '' }))
+  assert.equal(termShape.splitTerminal('t', 'c'), 'h8')
+  w.terminals[h].screen = 'line1\nline2'
+  assert.equal(d.orca.screen(h), 'line1\nline2')
+  assert.equal(d.orca.screen('term_nope'), '')
   const legacy = new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 0, stdout: '{"ok":true,"result":{"handle":"h9"}}', stderr: '' }))
   assert.equal(legacy.splitTerminal('t', 'c'), '')
   d.orca.send(h, '/model x')
@@ -208,11 +213,17 @@ test('orca: repos, worktrees, terminals, agents', () => {
   w.agents.push({ state: 'blocked', worktreeId: `${id}::/wt/sri-1`, terminalHandle: null, sessionId: 's2' })
   assert.equal(d.orca.agentState(sel), null)
   assert.equal(d.orca.agentState(sel, 'other'), null)
-  const alt = new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 0, stdout: JSON.stringify({ ok: true, result: { agents: [{ state: 'done', worktreeId: 'w', terminal: 't1', orcaSessionId: 'o1', kind: 'terminal' }, { state: 'done', worktreeId: 'w' }] } }), stderr: '' }))
-  assert.deepEqual(alt.agents('x'), [
-    { state: 'done', worktreeId: 'w', terminal: 't1', sessionId: 'o1', kind: 'terminal' },
+  const ps = (rows: unknown) => new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: rows } }), stderr: '' }))
+  const alt = ps([
+    { path: '/x', worktreeId: 'w', agents: [{ state: 'working', address: 't1', orcaSessionId: 'o1', agentType: 'claude', programStatus: { state: 'blocked', kind: 'permission' } }, { state: 'done' }] },
+    { path: '/y', worktreeId: 'w2' }
+  ])
+  assert.deepEqual(alt.agents('path:/x'), [
+    { state: 'blocked', worktreeId: 'w', terminal: 't1', sessionId: 'o1', kind: 'claude' },
     { state: 'done', worktreeId: 'w', terminal: null, sessionId: null, kind: undefined }
   ])
+  assert.deepEqual(alt.agents('path:/y'), [])
+  assert.deepEqual(alt.agents('path:/nowhere'), [])
   d.orca.removeWorktree(sel)
   assert.equal(w.worktrees['/wt/sri-1'], undefined)
 })

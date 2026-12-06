@@ -38,8 +38,11 @@ export class World {
   projects: { id: string; name: string; url: string; description: string; state: string }[] = []
   repos: { id: string; path: string; displayName: string }[] = []
   worktrees: Record<string, { id: string; path: string; branch: string; displayName: string; status?: string; linear?: string }> = {}
-  terminals: Record<string, { handle: string; worktree: string; title: string; command: string; alive: boolean; sent: string[] }> = {}
-  agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string }[] = []
+  terminals: Record<string, { handle: string; worktree: string; title: string; command: string; alive: boolean; sent: string[]; screen?: string }> = {}
+  /** Ticket record seen by the conductor pane at the moment it was spawned (start-order check). */
+  onSplit: ((command: string) => void) | null = null
+  agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null }[] = []
+  onSend: ((handle: string, text: string) => void) | null = null
   ghRepos = new Set<string>()
   gitRemotes: Record<string, string> = {}
   calls: Call[] = []
@@ -136,18 +139,25 @@ export class World {
         const parent = this.terminals[this.flag(rest, 'terminal') as string]
         const handle = `term_${++this.seq}`
         this.terminals[handle] = { handle, worktree: parent.worktree, title: 'split', command: this.flag(rest, 'command') as string, alive: true, sent: [] }
-        return this.ok({ terminal: { handle } })
+        this.onSplit?.(this.terminals[handle].command)
+        return this.ok({ split: { handle, leafId: 'leaf' } })
       }
       case 'terminal send': {
         const t = this.terminals[this.flag(rest, 'terminal') as string]
         if (!t?.alive) return this.err('terminal_not_found', 'gone')
         t.sent.push(this.flag(rest, 'text') as string)
+        this.onSend?.(t.handle, this.flag(rest, 'text') as string)
         return this.ok({ accepted: true })
       }
       case 'terminal show': {
         const t = this.terminals[this.flag(rest, 'terminal') as string]
         if (!t) return this.err('terminal_not_found', 'gone')
         return this.ok({ terminal: { handle: t.handle, status: t.alive ? 'running' : 'exited', connected: t.alive } })
+      }
+      case 'terminal read': {
+        const t = this.terminals[this.flag(rest, 'terminal') as string]
+        if (!t) return this.err('terminal_not_found', 'gone')
+        return this.ok({ terminal: { handle: t.handle, tail: (t.screen ?? '').split('\n'), source: 'screen' } })
       }
       case 'terminal wait':
       case 'terminal switch':
@@ -156,6 +166,16 @@ export class World {
         const t = this.terminals[this.flag(rest, 'terminal') as string]
         if (t) t.alive = false
         return this.ok({})
+      }
+      case 'worktree ps': {
+        const rows = Object.values(this.worktrees).map((wt) => ({
+          path: wt.path,
+          worktreeId: wt.id,
+          agents: this.agents
+            .filter((x) => x.worktreeId.endsWith(`::${wt.path}`))
+            .map((x) => ({ state: x.state, address: x.terminalHandle, orcaSessionId: x.sessionId, agentType: 'claude', programStatus: x.programStatus ?? null }))
+        }))
+        return this.ok({ worktrees: rows })
       }
       case 'agent list': {
         const sel = (this.flag(rest, 'worktree') as string).replace(/^path:/, '')
@@ -276,11 +296,18 @@ export function makeDeps(opts: { world?: World; cfg?: Partial<FactoryConfig>; fe
   }
   let t = 1_000
   const now = opts.now ?? (() => ++t)
+  const store = new Store(home, now)
+  // Simulates `sf agent` in the agent pane: /exit makes it relaunch with the requested seq.
+  world.onSend = (handle, text) => {
+    if (text !== '/exit') return
+    const rec = store.listTickets().find((r) => r.agentTerminal === handle)
+    if (rec?.launch) store.updateTicket(rec.identifier, (r) => ({ ...r, agentSeq: r.launch!.seq }))
+  }
   return {
     world,
     cfg,
     run: world.runner,
-    store: new Store(home, now),
+    store,
     linear: new Linear(cfg, world.runner, opts.fetcher ?? (async () => ({ status: 500, json: async () => ({}) }))),
     orca: new Orca(cfg, world.runner),
     factoryRoot: '/factory'

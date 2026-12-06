@@ -2,6 +2,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
+import { agentLoop, type Interactive } from './agent.ts'
 import { conduct } from './conductor.ts'
 import { actOnTicket, bootstrapProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
@@ -52,10 +53,11 @@ Projects
   sf ready <projectId> [--start]    Tickets whose dependencies are done
 
 Tickets
-  sf start <ID> [--force]           Workspace + agent + conductor in Orca
+  sf start <ID> [--force] [--project <id>]  Workspace + agent + conductor in Orca
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
   sf conduct <ID>                   Drive the ticket through the pipeline (runs in its Orca pane)
+  sf agent <ID>                     Run the ticket's agent, relaunching on model/context switches
   sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
   sf close <ID>                     Remove a done ticket's workspace
   sf status [<ID>]                  Ticket status
@@ -80,6 +82,8 @@ const readJson = (p: string): unknown => JSON.parse(readFileSync(p, 'utf8'))
 export interface CliHooks {
   /** Start the Action Center HTTP server (bin/sf.ts binds a real port; tests record the call). */
   listen: (d: Deps, port: number) => void
+  /** Run the agent attached to this terminal (bin/sf.ts inherits stdio; tests record the call). */
+  spawn: Interactive
 }
 
 export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): Promise<number> {
@@ -190,7 +194,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
     }
 
     case 'start': {
-      const r = startTicket(d, need(sub, 'ticket id'), { force: flags.force === true })
+      const r = startTicket(d, need(sub, 'ticket id'), { force: flags.force === true, project: typeof flags.project === 'string' ? flags.project : undefined })
       print(json ? r : `${r.identifier} started in ${r.worktreePath}`)
       return 0
     }
@@ -208,6 +212,13 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
     case 'act': {
       const r = actOnTicket(d, need(sub, 'ticket id'), rest.join(' ') || undefined)
       print(r.started ? `${sub} started` : `${sub} ← ${r.prompt}`)
+      return 0
+    }
+
+    case 'agent': {
+      const id = need(sub, 'ticket id')
+      const n = agentLoop(d, id, hooks.spawn, io.out)
+      io.out(`${id}: agent exited after ${n} launch${n === 1 ? '' : 'es'}`)
       return 0
     }
 

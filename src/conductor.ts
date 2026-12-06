@@ -9,8 +9,10 @@ import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
 
 export type Action =
-  | { kind: 'send'; text: string; waitIdle: boolean } // waitIdle: wait for the TUI to settle afterwards
+  | { kind: 'compact'; text: string } // summarize the conversation in place
+  | { kind: 'relaunch'; model: string; resume: boolean } // restart the agent (new model, or fresh context)
   | { kind: 'start-stage'; stage: StageId; model: string }
+  | { kind: 'prompt'; text: string } // submit the stage prompt
   | { kind: 'finish' }
   | { kind: 'status'; status: TicketStatus }
 
@@ -21,16 +23,19 @@ export interface Observation {
   turnSeen: boolean
 }
 
-/** Commands that move the agent into `stage` with the right model and context. */
+/**
+ * Move the agent into `stage`: compact or start fresh per policy, relaunch on a different model
+ * when the stage needs one, then submit the stage prompt.
+ */
 export function enterStage(rec: TicketRecord, stage: StageId, tokens: number | null, cfg: FactoryConfig): Action[] {
   const model = modelFor(stage, rec, cfg)
-  const ctx = rec.stage === null || rec.stage === undefined ? 'none' : contextActionBefore(stage, tokens, cfg)
+  const ctx = rec.stage ? contextActionBefore(stage, tokens, cfg) : 'none'
+  const current = rec.launch?.model ?? model
   const out: Action[] = []
-  if (ctx === 'compact') out.push({ kind: 'send', text: `/compact Keep: ticket ${rec.identifier}, its plan, decisions, files changed, open issues. Next stage: ${stageDef(stage).label}.`, waitIdle: true })
-  if (ctx === 'clear') out.push({ kind: 'send', text: '/clear', waitIdle: true })
-  out.push({ kind: 'send', text: `/model ${model}`, waitIdle: true })
+  if (ctx === 'compact') out.push({ kind: 'compact', text: `/compact Keep: ticket ${rec.identifier}, its plan, decisions, files changed, open issues. Next stage: ${stageDef(stage).label}.` })
+  if (ctx === 'clear' || model !== current) out.push({ kind: 'relaunch', model, resume: ctx !== 'clear' })
   out.push({ kind: 'start-stage', stage, model })
-  out.push({ kind: 'send', text: stagePrompt(rec.identifier, stage), waitIdle: false })
+  out.push({ kind: 'prompt', text: stagePrompt(rec.identifier, stage) })
   return out
 }
 
@@ -49,6 +54,74 @@ export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig):
   return status === rec.status ? [] : [{ kind: 'status', status }]
 }
 
+/** Claude's one-time folder-trust prompt; the factory created this worktree, so it accepts it. */
+export const TRUST_PROMPT = /Yes, I trust this folder/
+
+/**
+ * Accept the trust prompt if shown, then report whether the agent's TUI is idle and ready for
+ * input. Used before the first stage and after every relaunch.
+ */
+export function agentReady(d: Deps, terminal: string): boolean {
+  if (TRUST_PROMPT.test(d.orca.screen(terminal))) {
+    d.orca.send(terminal, '\r', false)
+    return false
+  }
+  return d.orca.waitIdle(terminal, 5000)
+}
+
+/** Text still sitting unsent in Claude's input box (between the last two horizontal rules). */
+export function pendingInput(screen: string): string {
+  const lines = screen.split('\n')
+  const rules = lines.flatMap((l, i) => (/^\s*─{10,}/.test(l) ? [i] : []))
+  if (rules.length < 2) return ''
+  const [a, b] = rules.slice(-2)
+  return lines
+    .slice(a + 1, b)
+    .join(' ')
+    .replace(/^\s*❯\s?/, '')
+    .trim()
+}
+
+/** Type a prompt into the agent; if it is still sitting in the input box a moment later, press Enter again. */
+export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: number) => void): void {
+  d.orca.send(term, text)
+  sleep(3000)
+  if (pendingInput(d.orca.screen(term)).includes(text)) d.orca.send(term, '\r', false)
+}
+
+/**
+ * A conductor (re)started while a stage was mid-flight (ticket restarted, conductor crashed):
+ * once the agent is ready, ask it to carry on with that stage. Returns the prompt sent, if any.
+ */
+export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions = {}): string | null {
+  const sleep = opts.sleep ?? sleepMs
+  const rec = d.store.getTicket(identifier)
+  if (!rec?.agentTerminal || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
+  const term = rec.agentTerminal
+  waitFor(() => agentReady(d, term), opts.waitMs ?? 90_000, sleep)
+  const text = stagePrompt(identifier, rec.stage)
+  submitPrompt(d, term, text, sleep)
+  return text
+}
+
+export interface TickOptions {
+  readTokens?: (cwd: string) => number | null
+  sleep?: (ms: number) => void
+  /** Upper bound for waiting on a relaunch (ms). */
+  waitMs?: number
+}
+
+/** Poll cond every 500 ms (via sleep) until it holds or waitMs has passed. */
+export function waitFor(cond: () => boolean, waitMs: number, sleep: (ms: number) => void): boolean {
+  let waited = 0
+  while (!cond()) {
+    if (waited >= waitMs) return false
+    sleep(500)
+    waited += 500
+  }
+  return true
+}
+
 export interface TickResult {
   rec: TicketRecord
   actions: Action[]
@@ -56,10 +129,15 @@ export interface TickResult {
 }
 
 /** Observe the agent, decide, and apply. turnSeen is tracked by the caller across ticks. */
-export function conductTick(d: Deps, identifier: string, turnSeen: boolean, readTokens: (cwd: string) => number | null = contextTokensForCwd): TickResult & { turnSeen: boolean } {
+export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts: TickOptions = {}): TickResult & { turnSeen: boolean } {
+  const readTokens = opts.readTokens ?? contextTokensForCwd
+  const sleep = opts.sleep ?? sleepMs
+  const waitMs = opts.waitMs ?? 90_000
   let rec = d.store.getTicket(identifier)
   if (!rec?.agentTerminal || !rec.worktreeSelector) throw new Error(`${identifier} has no agent terminal; start it with \`sf start ${identifier}\``)
-  const agent = d.orca.agentState(rec.worktreeSelector, rec.agentTerminal)
+  const term = rec.agentTerminal
+  const agent = d.orca.agentState(rec.worktreeSelector, term)
+  if (!agent && !rec.stage && !agentReady(d, term)) return { rec, actions: [], finished: false, turnSeen }
   const tokens = rec.worktreePath ? readTokens(rec.worktreePath) : null
   const seen = turnSeen || agent?.state === 'working' || agent?.state === 'blocked' || agent?.state === 'waiting'
   const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen }
@@ -68,9 +146,17 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, read
   let nextSeen = seen
   let finished = false
   for (const a of actions) {
-    if (a.kind === 'send') {
-      d.orca.send(rec.agentTerminal as string, a.text)
-      if (a.waitIdle) d.orca.waitIdle(rec.agentTerminal as string, 10 * 60_000)
+    if (a.kind === 'compact') {
+      d.orca.send(term, a.text)
+      d.orca.waitIdle(term, 10 * 60_000)
+    } else if (a.kind === 'relaunch') {
+      const seq = (rec.launch?.seq ?? 0) + 1
+      rec = d.store.updateTicket(identifier, (t) => ({ ...t, launch: { model: a.model, resume: a.resume, seq } }))
+      d.orca.send(term, '/exit')
+      // `sf agent` in the pane notices the new seq when Claude exits and starts the next one.
+      waitFor(() => d.store.getTicket(identifier)?.agentSeq === seq, waitMs, sleep)
+      sleep(1500)
+      waitFor(() => agentReady(d, term), waitMs, sleep)
     } else if (a.kind === 'start-stage') {
       nextSeen = false
       rec = d.store.updateTicket(identifier, (t) => ({
@@ -80,6 +166,8 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, read
         status: 'running',
         stages: { ...t.stages, [a.stage]: { status: 'running', model: a.model, startedAt: d.store.now() } }
       }))
+    } else if (a.kind === 'prompt') {
+      submitPrompt(d, term, a.text, sleep)
     } else if (a.kind === 'status') {
       rec = d.store.updateTicket(identifier, (t) => ({ ...t, status: a.status }))
     } else {
@@ -92,11 +180,9 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, read
   return { rec, actions, finished, turnSeen: nextSeen }
 }
 
-export interface ConductOptions {
+export interface ConductOptions extends TickOptions {
   log: (line: string) => void
-  sleep?: (ms: number) => void
   maxTicks?: number
-  readTokens?: (cwd: string) => number | null
 }
 
 /** Loop until the pipeline finishes or the agent terminal goes away. Returns the final status. */
@@ -110,7 +196,9 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
       opts.log(`${identifier}: agent terminal closed; conductor stopping`)
       return rec.status
     }
-    const r = conductTick(d, identifier, turnSeen, opts.readTokens)
+    const resumed = i === 0 ? resumeInterrupted(d, identifier, opts) : null
+    if (resumed) opts.log(`${identifier}: resumed interrupted stage → ${resumed}`)
+    const r = conductTick(d, identifier, turnSeen, opts)
     turnSeen = r.turnSeen
     for (const a of r.actions) opts.log(`${identifier}: ${describe(a)}`)
     if (r.finished) {
@@ -124,7 +212,9 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
 }
 
 export function describe(a: Action): string {
-  if (a.kind === 'send') return `→ ${a.text.split('\n')[0].slice(0, 80)}`
+  if (a.kind === 'compact') return '→ /compact'
+  if (a.kind === 'relaunch') return `↻ relaunch on ${a.model}${a.resume ? '' : ' (fresh context)'}`
+  if (a.kind === 'prompt') return `→ ${a.text}`
   if (a.kind === 'start-stage') return `▶ stage ${stageDef(a.stage).label} on ${a.model}`
   if (a.kind === 'status') return `status ${a.status}`
   return 'finish'

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { conduct, conductTick, decide, describe, enterStage } from '../src/conductor.ts'
-import { actOnTicket, agentLaunchCommand, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus } from '../src/factory.ts'
+import { agentReady, conduct, conductTick, decide, describe, enterStage, pendingInput, resumeInterrupted, waitFor } from '../src/conductor.ts'
+import { agentLoop, claudeArgs, initialLaunch } from '../src/agent.ts'
+import { actOnTicket, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus } from '../src/factory.ts'
 import { STAGE_IDS } from '../src/config.ts'
 import type { TicketRecord } from '../src/state.ts'
 import { makeDeps } from './fake.ts'
@@ -46,7 +47,6 @@ test('helpers: shell quoting, branch names, launch command', () => {
   assert.equal(shq(`it's`), `'it'\\''s'`)
   assert.equal(sfCommand(d), `node --no-warnings=ExperimentalWarning '/factory/bin/sf.ts'`)
   assert.equal(branchFor({ identifier: 'SRI-12', title: 'Add OAuth login & sessions for the dashboard area!' }), 'sf/sri-12-add-oauth-login-sessions-for-the-dashboa')
-  assert.equal(agentLaunchCommand(d, 'm1'), 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75 claude --model m1 --permission-mode acceptEdits')
 })
 
 test('project view: stages, statuses, ready set, counts', () => {
@@ -88,18 +88,25 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   const d = seeded()
   assert.throws(() => startTicket(d, 'SRI-1'), /not bootstrapped/)
   d.world.addIssue('SRI-50', 'Orphan')
-  assert.throws(() => startTicket(d, 'SRI-50'), /no Linear project/)
+  assert.throws(() => startTicket(d, 'SRI-50'), /no Linear project \(pass --project/)
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   assert.throws(() => startTicket(d, 'SRI-2'), /blocked by SRI-1/)
 
+  let seenAtSpawn: unknown = 'unset'
+  d.world.onSplit = () => (seenAtSpawn = d.store.getTicket('SRI-1')?.agentTerminal)
   const rec = startTicket(d, 'SRI-1')
+  d.world.onSplit = null
+  assert.ok(typeof seenAtSpawn === 'string' && seenAtSpawn.startsWith('term_'), 'record exists before the conductor pane starts')
+  assert.equal(rec.conductorTerminal, d.world.calls.find((c) => c.args[1] === 'split') && rec.conductorTerminal)
+  assert.ok(rec.conductorTerminal)
   assert.equal(rec.status, 'running')
   assert.equal(rec.worktreePath, '/wt/sri-1')
   const wt = d.world.worktrees['/wt/sri-1']
   assert.equal(wt.branch, 'sf/sri-1-scaffold')
   assert.equal(wt.displayName, '🟡 SRI-1 Scaffold')
   assert.equal(wt.status, 'in-progress')
-  assert.match(d.world.terminals[rec.agentTerminal!].command, /claude --model claude-opus-5-5/)
+  assert.match(d.world.terminals[rec.agentTerminal!].command, /sf\.ts' agent SRI-1$/)
+  assert.deepEqual(rec.launch, { model: 'claude-opus-5-5', resume: false, seq: 1 })
   assert.match(d.world.terminals[rec.conductorTerminal!].command, /sf\.ts' conduct SRI-1$/)
   assert.equal(d.world.issues['SRI-1'].state.name, 'In Progress')
   assert.throws(() => startTicket(d, 'SRI-1'), /already running/)
@@ -112,6 +119,12 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   d.store.updateTicket('SRI-3', (t) => ({ ...t, status: 'done' }))
   assert.equal(startTicket(d, 'SRI-4').status, 'running')
 
+  // a project-less issue adopted into a factory project, and remembered on restart
+  const orphan = startTicket(d, 'SRI-50', { project: 'p1', force: true })
+  assert.equal(orphan.projectId, 'p1')
+  d.world.terminals[orphan.agentTerminal!].alive = false
+  assert.equal(startTicket(d, 'SRI-50', { force: true }).projectId, 'p1')
+
   // restart after the agent terminal died reuses the workspace
   d.world.terminals[rec.agentTerminal!].alive = false
   const before = Object.keys(d.world.worktrees).length
@@ -119,6 +132,7 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   const re = startTicket(d, 'SRI-1', { force: true })
   assert.equal(Object.keys(d.world.worktrees).length, before)
   assert.equal(re.stage, 'qa')
+  assert.deepEqual(re.launch, { model: 'claude-opus-5-5', resume: true, seq: 2 }, 'restart continues the conversation')
 })
 
 test('tickets: report stage, act, QA report, close', () => {
@@ -204,19 +218,25 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   assert.deepEqual(decide(base({ status: 'done' }), obs('done'), cfg), [])
   assert.deepEqual(decide(base({ status: 'closed' }), obs('done'), cfg), [])
 
-  const first = decide(base({ stage: null }), obs('done', false), cfg)
-  assert.deepEqual(first.map((a) => a.kind), ['send', 'start-stage', 'send'])
-  assert.deepEqual(first[0], { kind: 'send', text: '/model claude-opus-5-5', waitIdle: true })
-  assert.deepEqual(first[2], { kind: 'send', text: '/sf-stage SRI-1 plan', waitIdle: false })
+  // first stage: the agent was launched on the plan model, so just start and prompt
+  const opus = { model: 'claude-opus-5-5', resume: false, seq: 1 }
+  const first = decide(base({ stage: null, launch: opus }), obs('done', false), cfg)
+  assert.deepEqual(first, [{ kind: 'start-stage', stage: 'plan', model: 'claude-opus-5-5' }, { kind: 'prompt', text: '/sf-stage SRI-1 plan' }])
+  assert.deepEqual(decide(base({ stage: null }), obs(null, false), cfg).map((a) => a.kind), ['start-stage', 'prompt'])
 
-  // stage finished and the turn ended: advance; complex ticket gets the complex model
-  const adv = decide(base({ stage: 'plan', estimate: 8, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }), obs('done'), cfg)
-  assert.deepEqual(adv[1], { kind: 'start-stage', stage: 'implement', model: 'claude-opus-5-5' })
-  // compaction policy before advisor, clear before qa, compaction on token pressure
-  const toAdvisor = enterStage(base({ stage: 'commit_push' }), 'advisor', null, cfg)
+  // advance: a different model means a relaunch that keeps the conversation
+  const adv = decide(base({ stage: 'plan', launch: opus, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }), obs('done'), cfg)
+  assert.deepEqual(adv.slice(0, 2), [{ kind: 'relaunch', model: 'claude-sonnet-5-5', resume: true }, { kind: 'start-stage', stage: 'implement', model: 'claude-sonnet-5-5' }])
+  // complex ticket stays on opus: no relaunch
+  const complex = decide(base({ stage: 'plan', launch: opus, estimate: 8, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }), obs('done'), cfg)
+  assert.deepEqual(complex.map((a) => a.kind), ['start-stage', 'prompt'])
+  // compaction before advisor (then relaunch on opus), fresh context before qa, compaction on token pressure
+  const toAdvisor = enterStage(base({ stage: 'commit_push', launch: { ...opus, model: 'claude-haiku-5-5' } }), 'advisor', null, cfg)
+  assert.equal(toAdvisor[0].kind, 'compact')
   assert.match((toAdvisor[0] as { text: string }).text, /^\/compact Keep: ticket SRI-1/)
-  assert.equal((enterStage(base({ stage: 'push' }), 'qa', null, cfg)[0] as { text: string }).text, '/clear')
-  assert.match((enterStage(base({ stage: 'plan' }), 'implement', 190_000, cfg)[0] as { text: string }).text, /^\/compact/)
+  assert.deepEqual(toAdvisor[1], { kind: 'relaunch', model: 'claude-opus-5-5', resume: true })
+  assert.deepEqual(enterStage(base({ stage: 'push', launch: { ...opus, model: 'claude-sonnet-5-5' } }), 'qa', null, cfg)[0], { kind: 'relaunch', model: 'claude-sonnet-5-5', resume: false })
+  assert.equal(enterStage(base({ stage: 'plan', launch: opus }), 'implement', 190_000, cfg)[0].kind, 'compact')
   // finish after the last stage
   assert.deepEqual(decide(base({ stage: 'merge', stageDoneThisTurn: true, stages: { merge: { status: 'done' } } }), obs('done'), cfg), [{ kind: 'finish' }])
   // done reported but turn still running: wait
@@ -232,7 +252,10 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   assert.deepEqual(decide(base({ stage: 'qa', stages: { qa: { status: 'failed' } } }), obs('done'), cfg), [{ kind: 'status', status: 'failed' }])
   assert.deepEqual(decide(base({ stage: 'qa', status: 'failed', stages: { qa: { status: 'failed' } } }), obs('done'), cfg), [])
 
-  assert.equal(describe({ kind: 'send', text: 'line1\nline2', waitIdle: false }), '→ line1')
+  assert.equal(describe({ kind: 'compact', text: '/compact Keep: x' }), '→ /compact')
+  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: true }), '↻ relaunch on m')
+  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: false }), '↻ relaunch on m (fresh context)')
+  assert.equal(describe({ kind: 'prompt', text: '/sf-stage X qa' }), '→ /sf-stage X qa')
   assert.equal(describe({ kind: 'start-stage', stage: 'qa', model: 'm' }), '▶ stage Manual QA on m')
   assert.equal(describe({ kind: 'status', status: 'failed' }), 'status failed')
   assert.equal(describe({ kind: 'finish' }), 'finish')
@@ -243,7 +266,7 @@ test('conductor drives a ticket through every stage end to end', () => {
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   const rec = startTicket(d, 'SRI-1')
   const term = rec.agentTerminal!
-  const agent = { state: 'done' as 'working' | 'blocked' | 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: term, sessionId: 'sess' }
+  const agent: (typeof d.world.agents)[number] = { state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: term, sessionId: 'sess' }
   d.world.agents.push(agent)
   const log: string[] = []
   let ticks = 0
@@ -256,14 +279,17 @@ test('conductor drives a ticket through every stage end to end', () => {
       agent.state = 'working'
     } else if (agent.state === 'working') {
       if (t.stage === 'implement' && !log.some((l) => l.includes('asked'))) {
-        agent.state = 'blocked'
+        // Orca keeps the turn "working" and flags the pending permission prompt in programStatus.
+        agent.programStatus = { state: 'blocked', kind: 'permission' }
         log.push('asked')
+        return
+      }
+      if (agent.programStatus) {
+        agent.programStatus = null
         return
       }
       reportStage(d, 'SRI-1', t.stage!, 'done', undefined, t.stage === 'commit_push' ? 'https://gh/pr/7' : undefined)
       agent.state = 'done'
-    } else if (agent.state === 'blocked') {
-      agent.state = 'working'
     }
   }
   const final = conduct(d, 'SRI-1', { log: (l) => log.push(l), sleep, readTokens: () => 1000 })
@@ -278,9 +304,11 @@ test('conductor drives a ticket through every stage end to end', () => {
   assert.equal(d.world.worktrees['/wt/sri-1'].status, 'completed')
   const sent = d.world.sentTo(term)
   assert.deepEqual(sent.filter((s) => s.startsWith('/sf-stage')).map((s) => s.split(' ')[2]), [...STAGE_IDS])
-  assert.ok(sent.includes('/clear'))
+  assert.ok(!sent.some((s) => s.startsWith('/model') || s === '/clear'), 'never touches the saved default model')
   assert.equal(sent.filter((s) => s.startsWith('/compact')).length, 2)
-  assert.ok(sent.includes('/model claude-haiku-5-5'))
+  assert.ok(log.some((l) => l === 'SRI-1: ↻ relaunch on claude-sonnet-5-5 (fresh context)'), 'fresh context before QA')
+  assert.ok(log.some((l) => l === 'SRI-1: ↻ relaunch on claude-haiku-5-5'))
+  assert.equal(t.launch!.seq, t.agentSeq)
   assert.ok(log.includes('SRI-1: status needs_input'), 'blocked agent shows red')
   assert.ok(log.some((l) => l.includes('pipeline complete')))
   assert.ok(ticks > STAGE_IDS.length)
@@ -310,4 +338,116 @@ test('conductor stops on closed terminals, missing tickets, tick limits; autoSta
   // unbound worktree path: tokens unknown
   d.store.updateTicket('SRI-2', (t) => ({ ...t, worktreePath: undefined }))
   assert.equal(conductTick(d, 'SRI-2', false).rec.contextTokens, null)
+})
+
+test('conductor accepts the folder-trust prompt and waits for the agent before the first stage', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  const term = d.world.terminals[rec.agentTerminal!]
+  term.screen = 'Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit'
+  let r = conductTick(d, 'SRI-1', false, { readTokens: () => null, sleep: () => {} })
+  assert.deepEqual(r.actions, [])
+  assert.deepEqual(term.sent, ['\r'])
+  assert.equal(d.store.getTicket('SRI-1')!.stage, null)
+  term.screen = '> '
+  r = conductTick(d, 'SRI-1', false, { readTokens: () => null, sleep: () => {} })
+  assert.equal(d.store.getTicket('SRI-1')!.stage, 'plan')
+  assert.equal(term.sent.at(-1), '/sf-stage SRI-1 plan')
+  // agent busy (TUI not idle) before reporting: wait
+  const d2 = seeded()
+  bootstrapProject(d2, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const r2 = startTicket(d2, 'SRI-1')
+  d2.world.fail = (c) => (c.args[1] === 'wait' ? { code: 1, stdout: '{"ok":false,"error":{"code":"timeout","message":"t"}}', stderr: '' } : null)
+  assert.equal(agentReady(d2, r2.agentTerminal!), false)
+  assert.deepEqual(conductTick(d2, 'SRI-1', false, { readTokens: () => null, sleep: () => {} }).actions, [])
+})
+
+test('project view includes adopted tickets and local-only projects', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  d.world.addIssue('SRI-70', 'Adopted one')
+  startTicket(d, 'SRI-70', { project: 'p1', force: true })
+  assert.ok(projectView(d, 'p1').tickets.some((t) => t.id === 'SRI-70' && t.status === 'running'))
+  bootstrapProject(d, { id: 'local-x', name: 'Local X', statusType: 'started' }, { launchPlanner: false })
+  d.world.addIssue('SRI-71', 'Local ticket')
+  startTicket(d, 'SRI-71', { project: 'local-x', force: true })
+  const calls = d.world.calls.length
+  const v = projectView(d, 'local-x')
+  assert.deepEqual(v.tickets.map((t) => t.id), ['SRI-71'])
+  assert.ok(!d.world.calls.slice(calls).some((c) => c.args[1] === 'list-issues'))
+})
+
+test('agent loop: launches on the requested model and relaunches on each new seq', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  startTicket(d, 'SRI-1')
+  const runs: string[][] = []
+  const logs: string[] = []
+  const n = agentLoop(d, 'SRI-1', (cmd, args, env) => {
+    runs.push([cmd, ...args, env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE])
+    // while the first Claude runs, the conductor asks for a fresh sonnet session
+    if (runs.length === 1) d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: { model: 'claude-sonnet-5-5', resume: true, seq: 2 } }))
+    return 0
+  }, (l) => logs.push(l))
+  assert.equal(n, 2)
+  assert.deepEqual(runs, [
+    ['claude', '--model', 'claude-opus-5-5', '--permission-mode', 'acceptEdits', '75'],
+    ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'acceptEdits', '--continue', '75']
+  ])
+  assert.match(logs[0], /launching claude on claude-opus-5-5 \(fresh context\)/)
+  assert.match(logs[1], /claude-sonnet-5-5 \(continuing conversation\)/)
+  assert.equal(d.store.getTicket('SRI-1')!.agentSeq, 2)
+  assert.equal(agentLoop(d, 'SRI-404', () => 0, () => {}), 0)
+  assert.deepEqual(claudeArgs(d, { model: 'm', resume: true, seq: 1 }), ['--model', 'm', '--permission-mode', 'acceptEdits', '--continue'])
+  assert.deepEqual(initialLaunch({ stage: null, estimate: 9 }, d), { model: 'claude-opus-5-5', resume: false, seq: 1 })
+  assert.deepEqual(initialLaunch({ stage: 'implement', estimate: 1 }, d), { model: 'claude-sonnet-5-5', resume: true, seq: 1 })
+})
+
+test('conductor: unsent prompt gets a second Enter; relaunch waits are bounded', () => {
+  const screen = ['⏺ done', '─'.repeat(40), '❯ /sf-stage SRI-1 plan', '─'.repeat(40), '  ⏵⏵ accept edits on'].join('\n')
+  assert.equal(pendingInput(screen), '/sf-stage SRI-1 plan')
+  assert.equal(pendingInput(['─'.repeat(40), '❯ ', '─'.repeat(40)].join('\n')), '')
+  assert.equal(pendingInput('no box'), '')
+  let slept = 0
+  assert.equal(waitFor(() => false, 1000, (ms) => (slept += ms)), false)
+  assert.equal(slept, 1000)
+
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  const term = d.world.terminals[rec.agentTerminal!]
+  d.world.onSend = (_h, text) => {
+    if (text.startsWith('/sf-stage')) term.screen = ['─'.repeat(40), `❯ ${text}`, '─'.repeat(40)].join('\n')
+  }
+  conductTick(d, 'SRI-1', false, { readTokens: () => null, sleep: () => {} })
+  assert.deepEqual(term.sent.slice(-2), ['/sf-stage SRI-1 plan', '\r'])
+
+  // relaunch whose agent never comes back: bounded wait, still proceeds to prompt
+  d.world.onSend = null
+  term.screen = ''
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }))
+  d.world.agents.push({ state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: rec.agentTerminal!, sessionId: 's' })
+  let waits = 0
+  const r = conductTick(d, 'SRI-1', true, { readTokens: () => null, sleep: () => waits++, waitMs: 1000 })
+  assert.deepEqual(r.actions.map((a) => a.kind), ['relaunch', 'start-stage', 'prompt'])
+  assert.ok(waits >= 3)
+  assert.equal(d.store.getTicket('SRI-1')!.launch!.seq, 2)
+})
+
+test('conductor resumes a stage that was interrupted mid-flight', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  assert.equal(resumeInterrupted(d, 'SRI-1', { sleep: () => {} }), null, 'no stage yet')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } } }))
+  const logs: string[] = []
+  conduct(d, 'SRI-1', { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, readTokens: () => null })
+  assert.equal(logs[0], 'SRI-1: resumed interrupted stage → /sf-stage SRI-1 implement')
+  assert.equal(d.world.sentTo(rec.agentTerminal!).at(-1), '/sf-stage SRI-1 implement')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true }))
+  assert.equal(resumeInterrupted(d, 'SRI-1'), null)
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: false, stages: { implement: { status: 'done' } } }))
+  assert.equal(resumeInterrupted(d, 'SRI-1'), null)
+  assert.equal(resumeInterrupted(d, 'SRI-404'), null)
 })

@@ -1,12 +1,13 @@
 // Factory operations: the verbs behind `sf`, the Action Center API and the Orca plugin.
 import { join } from 'node:path'
+import { initialLaunch } from './agent.ts'
 import type { FactoryConfig, StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import { bootstrapRepo, slugify } from './github.ts'
 import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
 import type { Linear, LinearIssue, LinearProject } from './linear.ts'
 import { pathSelector, type Orca } from './orca.ts'
-import { contextPct, firstStage, modelFor, STAGES, stageDef, stagePrompt } from './pipeline.ts'
+import { contextPct, firstStage, STAGES, stageDef, stagePrompt } from './pipeline.ts'
 import type { ProjectRecord, Store, TicketRecord } from './state.ts'
 import { sidebarName, STATUS_COLOR, statusFromLinear, type TicketStatus } from './status.ts'
 
@@ -102,7 +103,15 @@ export function ticketStatus(issue: LinearIssue, rec: TicketRecord | null, depsD
 export function projectView(d: Deps, projectId: string): ProjectView {
   const project = d.store.getProject(projectId)
   if (!project) throw new Error(`unknown project: ${projectId}`)
-  const issues = d.linear.listProjectIssues(projectId)
+  // Linear's project issues plus tickets adopted into this project with `sf start --project`.
+  // Projects with a `local-` id exist only in the factory, so Linear is not asked for them.
+  const listed = projectId.startsWith('local-') ? [] : d.linear.listProjectIssues(projectId)
+  const known = new Set(listed.map((i) => i.identifier))
+  const adopted = d.store
+    .listTickets(projectId)
+    .filter((t) => !known.has(t.identifier))
+    .map((t) => ({ ...d.linear.getIssue(t.identifier), projectId }))
+  const issues = [...listed, ...adopted]
   const byId = Object.fromEntries(issues.map((i) => [i.identifier, i]))
   const g: Graph = buildGraph(issues.map((i) => ({ id: i.identifier, title: i.title, blockedBy: d.linear.blockedBy(i.identifier) })))
   const status: Record<string, TicketStatus> = {}
@@ -146,18 +155,16 @@ export function branchFor(issue: Pick<LinearIssue, 'identifier' | 'title'>): str
   return `sf/${issue.identifier.toLowerCase()}-${slugify(issue.title).slice(0, 40).replace(/-+$/, '')}`
 }
 
-export function agentLaunchCommand(d: Deps, model: string): string {
-  return `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=${d.cfg.agent.autoCompactPct} ${d.cfg.agent.command} --model ${model} --permission-mode ${d.cfg.agent.permissionMode}`
-}
-
 /** Create the ticket's workspace, agent pane and conductor pane. The conductor sends stage prompts. */
-export function startTicket(d: Deps, identifier: string, opts: { force?: boolean } = {}): TicketRecord {
+export function startTicket(d: Deps, identifier: string, opts: { force?: boolean; project?: string } = {}): TicketRecord {
   const existing = d.store.getTicket(identifier)
   if (existing?.agentTerminal && d.orca.terminalAlive(existing.agentTerminal)) {
     throw new Error(`${identifier} is already running; use \`sf act ${identifier}\` to prompt it`)
   }
   const issue = d.linear.getIssue(identifier)
-  if (!issue.projectId) throw new Error(`${identifier} has no Linear project`)
+  // A project-less issue can be adopted into a factory project explicitly (or keeps its earlier one).
+  issue.projectId ??= opts.project ?? existing?.projectId ?? null
+  if (!issue.projectId) throw new Error(`${identifier} has no Linear project (pass --project <factoryProjectId> to adopt it)`)
   const project = d.store.getProject(issue.projectId)
   if (!project?.orcaRepoId || !project.localPath) throw new Error(`project for ${identifier} is not bootstrapped; run \`sf project bootstrap ${issue.projectId}\``)
   if (!opts.force) {
@@ -172,11 +179,9 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
       ? { path: existing.worktreePath }
       : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), identifier)
   const selector = pathSelector(wt.path)
-  const firstModel = modelFor(firstStage(), issue, d.cfg)
-  const agentTerminal = d.orca.createTerminal(selector, `${identifier} agent`, agentLaunchCommand(d, firstModel), true)
-  const conductorTerminal = d.orca.splitTerminal(agentTerminal, `${sfCommand(d)} conduct ${identifier}`)
   d.linear.setState(identifier, d.cfg.linear.states.inProgress)
-  const rec = d.store.upsertTicket(identifier, (t) => ({
+  // The record (with what the agent pane should launch) must exist before either pane starts.
+  d.store.upsertTicket(identifier, (t) => ({
     identifier,
     projectId: issue.projectId as string,
     title: issue.title,
@@ -185,8 +190,8 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
     labels: issue.labels,
     worktreePath: wt.path,
     worktreeSelector: selector,
-    agentTerminal,
-    conductorTerminal,
+    agentTerminal: undefined,
+    conductorTerminal: undefined,
     sessionId: null,
     stage: t?.stage ?? null,
     stages: t?.stages ?? {},
@@ -194,8 +199,13 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
     agentState: null,
     contextTokens: null,
     stageDoneThisTurn: false,
-    prUrl: t?.prUrl ?? null
+    prUrl: t?.prUrl ?? null,
+    launch: initialLaunch({ stage: t?.stage ?? null, launch: t?.launch, estimate: issue.estimate, labels: issue.labels }, d)
   }))
+  const agentTerminal = d.orca.createTerminal(selector, `${identifier} agent`, `${sfCommand(d)} agent ${identifier}`, true)
+  d.store.updateTicket(identifier, (t) => ({ ...t, agentTerminal }))
+  const conductorTerminal = d.orca.splitTerminal(agentTerminal, `${sfCommand(d)} conduct ${identifier}`)
+  const rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorTerminal }))
   syncSidebar(d, rec)
   return rec
 }

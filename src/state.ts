@@ -30,6 +30,13 @@ export interface StageRun {
   note?: string
 }
 
+/** What the agent pane should run: the conductor bumps seq to ask for a relaunch. */
+export interface LaunchSpec {
+  model: string
+  resume: boolean // continue the previous conversation (false = fresh context)
+  seq: number
+}
+
 export interface TicketRecord {
   identifier: string
   projectId: string
@@ -50,6 +57,9 @@ export interface TicketRecord {
   /** Set when the agent reports the current stage done; cleared when the next stage starts. */
   stageDoneThisTurn?: boolean
   prUrl?: string | null
+  launch?: LaunchSpec
+  /** Launch seq the agent pane last started (set by `sf agent`). */
+  agentSeq?: number
   updatedAt: number
 }
 

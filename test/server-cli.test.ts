@@ -8,7 +8,7 @@ import { bootstrapProject } from '../src/factory.ts'
 import { allowedMutation, api, createActionCenter, ViewCache } from '../src/server.ts'
 import { graphqlFetcher, makeDeps, tmp } from './fake.ts'
 
-const noListen = { listen: () => {} }
+const noListen = { listen: () => {}, spawn: () => 0 }
 
 const WEB = resolve(import.meta.dirname, '..', 'web')
 
@@ -201,6 +201,9 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.equal(out.at(-3), '  🟡 SRI-101 Scaffold')
   await run('ready', 'p1')
   assert.equal(last(), 'none ready')
+  w.addIssue('SRI-60', 'Adopted')
+  await run('start', 'SRI-60', '--project', 'p1', '--force')
+  assert.equal(d.store.getTicket('SRI-60')!.projectId, 'p1')
   await run('start', 'SRI-102', '--force', '--json')
   assert.match(last(), /"identifier": "SRI-102"/)
   d.store.updateTicket('SRI-101', (t) => ({ ...t, stage: 'plan' }))
@@ -217,8 +220,9 @@ test('cli: every verb end to end against the fake world', async () => {
   d.world.terminals[d.store.getTicket('SRI-101')!.agentTerminal!].alive = false
   await run('act', 'SRI-101')
   assert.equal(last(), 'SRI-101 started')
+  const n = out.length
   await run('status')
-  assert.match(out.at(-2)!, /SRI-101 +running +plan +Scaffold/)
+  assert.ok(out.slice(n).some((l) => /SRI-101 +running +plan +Scaffold/.test(l)))
   await run('status', 'SRI-102', '--json')
   assert.match(last(), /"identifier": "SRI-102"/)
   await assert.rejects(run('status', 'SRI-999'), /unknown ticket/)
@@ -247,15 +251,24 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.equal(last(), 'conductor for SRI-102 exited: done')
   assert.ok(out.some((l) => /\[\d\d:\d\d:\d\d\] SRI-102: finish/.test(l)))
 
+  // agent loop through the CLI uses the injected spawner
+  const spawned: string[] = []
+  d.store.updateTicket('SRI-101', (t) => ({ ...t, launch: { model: 'claude-opus-5-5', resume: false, seq: 7 } }))
+  await runCli(['agent', 'SRI-101'], d, io, { listen: () => {}, spawn: (c, a) => (spawned.push([c, ...a].join(' ')), 0) })
+  assert.deepEqual(spawned, ['claude --model claude-opus-5-5 --permission-mode acceptEdits'])
+  assert.equal(last(), 'SRI-101: agent exited after 1 launch')
+  await runCli(['agent', 'SRI-404'], d, io, noListen)
+  assert.equal(last(), 'SRI-404: agent exited after 0 launches')
+
   // close
   await run('close', 'SRI-102')
   assert.equal(last(), 'SRI-102 closed')
 
   // serve uses the injected listener
   let port = 0
-  await runCli(['serve', '--port', '9999'], d, io, { listen: (_d, p) => (port = p) })
+  await runCli(['serve', '--port', '9999'], d, io, { listen: (_d, p) => (port = p), spawn: () => 0 })
   assert.equal(port, 9999)
-  await runCli(['serve'], d, io, { listen: (_d, p) => (port = p) })
+  await runCli(['serve'], d, io, { listen: (_d, p) => (port = p), spawn: () => 0 })
   assert.equal(port, 4777)
 })
 

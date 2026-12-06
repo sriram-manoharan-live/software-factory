@@ -1,5 +1,6 @@
 #!/usr/bin/env -S node --no-warnings=ExperimentalWarning
 // Entry point: wires real adapters into the CLI. All logic lives in src/.
+import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCli } from '../src/cli.ts'
@@ -22,7 +23,10 @@ const listen = (d: Deps, port: number) => {
   })
 }
 
-runCli(process.argv.slice(2), deps, io, { listen }).then(
+const spawn = (cmd: string, args: string[], env: Record<string, string>) =>
+  spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1
+
+runCli(process.argv.slice(2), deps, io, { listen, spawn }).then(
   (code) => {
     if (process.argv[2] !== 'serve') process.exit(code)
   },

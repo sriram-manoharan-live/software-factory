@@ -19,6 +19,12 @@ export interface OrcaAgent {
   kind?: string
 }
 
+interface PsRow {
+  path: string
+  worktreeId: string
+  agents?: { state: AgentState; address?: string | null; orcaSessionId?: string | null; agentType?: string; programStatus?: { state: string; kind?: string } | null }[]
+}
+
 /** Orca worktree selector for a path. */
 export const pathSelector = (p: string): string => `path:${p}`
 
@@ -82,7 +88,8 @@ export class Orca {
   }
 
   splitTerminal(handle: string, command: string): string {
-    return this.call<{ terminal?: { handle: string }; handle?: string }>(['terminal', 'split', '--terminal', handle, '--direction', 'horizontal', '--command', command]).terminal?.handle ?? ''
+    const r = this.call<{ split?: { handle: string }; terminal?: { handle: string } }>(['terminal', 'split', '--terminal', handle, '--direction', 'horizontal', '--command', command])
+    return r.split?.handle ?? r.terminal?.handle ?? ''
   }
 
   /** Type text into a terminal; with enter it submits (bracketed paste into a recognized agent). */
@@ -109,6 +116,15 @@ export class Orca {
     }
   }
 
+  /** What the terminal shows right now (rendered screen), or '' when unreadable. */
+  screen(handle: string): string {
+    try {
+      return this.call<{ terminal: { tail: string[] } }>(['terminal', 'read', '--terminal', handle, '--screen']).terminal.tail.join('\n')
+    } catch {
+      return ''
+    }
+  }
+
   /** Wait until the terminal's TUI is idle (agent ready for input). */
   waitIdle(handle: string, timeoutMs: number): boolean {
     try {
@@ -119,20 +135,20 @@ export class Orca {
     }
   }
 
-  /** Agents in a workspace, newest state first as Orca reports them. */
+  /**
+   * Agents in a workspace (path selector). Read from `worktree ps`, whose `programStatus` shows a
+   * pending permission prompt as blocked even while the turn itself still reads "working".
+   */
   agents(selector: string): OrcaAgent[] {
-    const r = this.call<{ agents: { state: AgentState; worktreeId: string; terminalHandle?: string | null; terminal?: string | null; sessionId?: string | null; orcaSessionId?: string; kind?: string }[] }>([
-      'agent',
-      'list',
-      '--worktree',
-      selector
-    ])
-    return r.agents.map((a) => ({
-      state: a.state,
-      worktreeId: a.worktreeId,
-      terminal: a.terminalHandle ?? a.terminal ?? null,
-      sessionId: a.sessionId ?? a.orcaSessionId ?? null,
-      kind: a.kind
+    const path = selector.replace(/^path:/, '')
+    const r = this.call<{ worktrees: PsRow[] }>(['worktree', 'ps'])
+    const row = r.worktrees.find((w) => w.path === path)
+    return (row?.agents ?? []).map((a) => ({
+      state: a.programStatus?.state === 'blocked' ? 'blocked' : a.state,
+      worktreeId: row!.worktreeId,
+      terminal: a.address ?? null,
+      sessionId: a.orcaSessionId ?? null,
+      kind: a.agentType
     }))
   }
 
