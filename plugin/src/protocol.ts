@@ -1,0 +1,19 @@
+// Panel <-> worker contract, declared once for both sides.
+import type { Snapshot } from './model.ts'
+export {}
+
+declare module 'orca' {
+  interface PluginRequests {
+    /** Current tickets, counts and settings the panel needs. */
+    'sf.snapshot': { output: Snapshot }
+    /** Prompt a ticket's agent in its Orca terminal (blank prompt re-runs the current stage). */
+    'sf.act': { input: { id: string; prompt?: string }; output: { ok: boolean; message: string } }
+    /** Start a ticket's workspace, agent and conductor. */
+    'sf.start': { input: { id: string }; output: { ok: boolean; message: string } }
+    /** Remove a done ticket's workspace. */
+    'sf.close': { input: { id: string }; output: { ok: boolean; message: string } }
+  }
+  interface PluginPanelEvents {
+    'sf.changed': Snapshot
+  }
+}

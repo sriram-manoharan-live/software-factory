@@ -1,0 +1,49 @@
+{
+  "manifestVersion": 2,
+  "id": "software-factory",
+  "name": "Software Factory",
+  "version": "0.1.0",
+  "description": "Tracks Software Factory tickets in Orca: pipeline stage, needs-input alerts, context compaction reminders, and one-click agent prompts.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "factory",
+        "title": "Software Factory",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.changed" }
+    ],
+    "commands": [
+      { "id": "sf.openActionCenter", "title": "Software Factory: Open Action Center" },
+      { "id": "sf.refresh", "title": "Software Factory: Refresh ticket status" }
+    ],
+    "statusBarItems": [
+      { "id": "sf", "text": "Factory", "icon": "layers", "tooltip": "Software Factory tickets", "command": "sf.openActionCenter" }
+    ],
+    "settings": [
+      { "key": "stateDir", "title": "Factory state directory", "type": "string", "default": "~/.software-factory/state" },
+      { "key": "sfPath", "title": "Path to the sf command", "type": "string", "default": "~/.local/bin/sf" },
+      { "key": "actionCenterUrl", "title": "Action Center URL", "type": "string", "default": "http://127.0.0.1:4777" },
+      { "key": "compactWarnPct", "title": "Remind to compact at context %", "type": "integer", "default": 60, "minimum": 10, "maximum": 95 },
+      { "key": "notify", "title": "Notify when a ticket needs input or finishes", "type": "boolean", "default": true }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "notifications:show" }
+  ]
+}

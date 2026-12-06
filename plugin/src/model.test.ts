@@ -1,0 +1,71 @@
+import { assert, test } from 'orca/testing'
+import { snapshot, tickets, projects } from './fixtures.ts'
+import { buildSnapshot, contextPct, expandHome, memo, stageLabel, statusBar, ticketForWorkspace, toRow, transitions } from './model.ts'
+
+test('snapshot rows: order, closed hidden, stage progress, compaction due', () => {
+  assert.deepEqual(snapshot.tickets.map((t) => t.id), ['SRI-2', 'SRI-3', 'SRI-4', 'SRI-1'])
+  assert.equal(snapshot.counts.closed, 1)
+  const api = snapshot.tickets[0]
+  assert.equal(api.icon, '🔴')
+  assert.equal(api.tone, 'danger')
+  assert.equal(api.contextPct, 70)
+  assert.equal(api.compactDue, true)
+  assert.equal(api.stageLabel, 'Implement')
+  assert.equal(api.stages[1].model, 'claude-sonnet-5-5')
+  assert.equal(snapshot.tickets[1].done, 6)
+  assert.equal(snapshot.tickets[1].compactDue, false)
+  assert.equal(snapshot.tickets[3].prUrl, 'https://github.com/octo/demo-app/pull/1')
+  assert.equal(toRow({ ...tickets[0], projectId: 'gone' }, {}, 60).project, 'gone')
+  assert.equal(toRow({ ...tickets[0], contextTokens: 190_000 }, {}, 60).compactDue, false, 'done tickets never nag')
+  assert.equal(contextPct(undefined), null)
+  assert.equal(contextPct(900_000), 100)
+  assert.equal(stageLabel('nope'), null)
+  assert.equal(stageLabel(null), null)
+})
+
+test('focused workspace maps to its ticket by branch or name', () => {
+  const rows = snapshot.tickets
+  assert.equal(ticketForWorkspace(rows, { branch: 'refs/heads/sf/sri-3-write-the-docs' })?.id, 'SRI-3')
+  assert.equal(ticketForWorkspace(rows, { branch: 'sf/sri-2-x' })?.id, 'SRI-2')
+  assert.equal(ticketForWorkspace(rows, { branch: 'main', displayName: '🟡 SRI-4 Wire the UI' })?.id, 'SRI-4')
+  assert.equal(ticketForWorkspace(rows, { displayName: 'sri-1' })?.id, 'SRI-1')
+  assert.equal(ticketForWorkspace(rows, { branch: 'main', displayName: 'Main' }), null)
+  assert.equal(ticketForWorkspace(rows, {}), null)
+  assert.equal(ticketForWorkspace(rows, null), null)
+})
+
+test('status bar: idle, busy, needs input, compaction warning, all done', () => {
+  assert.deepEqual(statusBar(buildSnapshot([], [], { actionCenterUrl: '', compactWarnPct: 60 })), { text: 'Factory idle', tone: 'neutral', tooltip: 'No Software Factory tickets yet' })
+  const bar = statusBar(snapshot)
+  assert.equal(bar.text, 'Factory 1▶ 1🔴 2✅')
+  assert.equal(bar.tone, 'danger')
+  assert.match(bar.tooltip, /Needs input: SRI-2\nCompact soon: SRI-2/)
+  const failing = statusBar(buildSnapshot([{ ...tickets[1], status: 'failed', contextTokens: 0 }], projects, { actionCenterUrl: '', compactWarnPct: 60 }))
+  assert.equal(failing.text, 'Factory 0▶ 1❌ 0✅')
+  const compacting = statusBar(buildSnapshot([{ ...tickets[2], contextTokens: 150_000 }], projects, { actionCenterUrl: '', compactWarnPct: 60 }))
+  assert.equal(compacting.tone, 'warning')
+  assert.equal(statusBar(buildSnapshot([tickets[2]], projects, { actionCenterUrl: '', compactWarnPct: 60 })).tone, 'accent')
+  assert.equal(statusBar(buildSnapshot([tickets[0]], projects, { actionCenterUrl: '', compactWarnPct: 60 })).tone, 'success')
+  assert.equal(statusBar(buildSnapshot([tickets[4]], projects, { actionCenterUrl: '', compactWarnPct: 60 })).text, 'Factory 0▶ 1✅')
+})
+
+test('transitions: needs input, failed, done, compaction, deduped by memo', () => {
+  const first = transitions({}, snapshot)
+  assert.deepEqual(first.map((n) => n.key), ['SRI-2:input:implement', 'SRI-2:compact:implement'])
+  assert.equal(first[0].title, 'SRI-2 needs your input')
+  assert.match(first[0].body, /\(Implement\)/)
+  const m = memo(snapshot)
+  assert.deepEqual(transitions(m, snapshot), [])
+  const later = buildSnapshot([{ ...tickets[1], status: 'failed' }, { ...tickets[2], status: 'done', stage: 'merge' }, { ...tickets[3], status: 'running', stage: null }], projects, { actionCenterUrl: '', compactWarnPct: 60 })
+  assert.deepEqual(transitions(m, later).map((n) => n.title), ['SRI-2 failed (Implement)', 'SRI-3 done ✅'])
+  const nextStage = buildSnapshot([{ ...tickets[1], stage: 'commit_push' }], projects, { actionCenterUrl: '', compactWarnPct: 60 })
+  assert.deepEqual(transitions(m, nextStage).map((n) => n.key), ['SRI-2:compact:commit_push'])
+  const noStage = buildSnapshot([{ ...tickets[1], status: 'failed', stage: null }], projects, { actionCenterUrl: '', compactWarnPct: 60 })
+  assert.equal(transitions({}, noStage)[0].title, 'SRI-2 failed')
+})
+
+test('expandHome', () => {
+  assert.equal(expandHome('~', '/h'), '/h')
+  assert.equal(expandHome('~/x', '/h'), '/h/x')
+  assert.equal(expandHome('/abs', '/h'), '/abs')
+})

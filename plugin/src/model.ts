@@ -1,0 +1,215 @@
+// Pure view-model for the plugin: turns factory ticket records into panel rows, status bar
+// text and notifications. No Orca or Node imports, so the factory's own test suite checks it
+// stays in step with src/status.ts and src/pipeline.ts.
+
+export type TicketStatus = 'blocked' | 'ready' | 'running' | 'needs_input' | 'failed' | 'done' | 'closed'
+
+export const STATUS_ICON: Record<TicketStatus, string> = {
+  blocked: '⏸',
+  ready: '⚪',
+  running: '🟡',
+  needs_input: '🔴',
+  failed: '❌',
+  done: '✅',
+  closed: '✅'
+}
+
+export const STATUS_LABEL: Record<TicketStatus, string> = {
+  blocked: 'Blocked',
+  ready: 'Ready',
+  running: 'Running',
+  needs_input: 'Needs input',
+  failed: 'Failed',
+  done: 'Done',
+  closed: 'Closed'
+}
+
+export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+export const STATUS_TONE: Record<TicketStatus, Tone> = {
+  blocked: 'neutral',
+  ready: 'accent',
+  running: 'warning',
+  needs_input: 'danger',
+  failed: 'danger',
+  done: 'success',
+  closed: 'success'
+}
+
+export const STAGES: readonly { id: string; label: string }[] = [
+  { id: 'plan', label: 'Plan' },
+  { id: 'implement', label: 'Implement' },
+  { id: 'commit_push', label: 'Commit & push' },
+  { id: 'advisor', label: 'Advisor' },
+  { id: 'simplify', label: 'Simplify' },
+  { id: 'security_review', label: 'Security review' },
+  { id: 'code_review', label: 'Code review' },
+  { id: 'sync_main', label: 'Sync main' },
+  { id: 'push', label: 'Commit & push' },
+  { id: 'qa', label: 'Manual QA' },
+  { id: 'merge', label: 'Merge' }
+]
+
+/** The subset of a factory TicketRecord the plugin reads. */
+export interface TicketRecord {
+  identifier: string
+  projectId: string
+  title: string
+  url?: string
+  status: TicketStatus
+  stage?: string | null
+  stages: Record<string, { status: string; model?: string } | undefined>
+  contextTokens?: number | null
+  worktreePath?: string
+  prUrl?: string | null
+  updatedAt: number
+}
+
+export interface ProjectRecord {
+  id: string
+  name: string
+  repo?: string
+}
+
+export interface StageRow {
+  id: string
+  label: string
+  status: string // pending | running | done | failed | skipped
+  model: string | null
+}
+
+export interface TicketRow {
+  id: string
+  title: string
+  url: string | null
+  project: string
+  status: TicketStatus
+  icon: string
+  label: string
+  tone: Tone
+  stage: string | null
+  stageLabel: string | null
+  done: number
+  total: number
+  stages: StageRow[]
+  contextPct: number | null
+  compactDue: boolean
+  branchKey: string
+  prUrl: string | null
+  updatedAt: number
+}
+
+export interface Snapshot {
+  tickets: TicketRow[]
+  counts: Record<TicketStatus, number>
+  actionCenterUrl: string
+  compactWarnPct: number
+}
+
+export const WINDOW_TOKENS = 200_000
+
+export function stageLabel(id: string | null | undefined): string | null {
+  return STAGES.find((s) => s.id === id)?.label ?? null
+}
+
+export function contextPct(tokens: number | null | undefined): number | null {
+  return tokens === null || tokens === undefined ? null : Math.min(100, Math.round((tokens / WINDOW_TOKENS) * 100))
+}
+
+const ORDER: TicketStatus[] = ['needs_input', 'failed', 'running', 'ready', 'blocked', 'done', 'closed']
+
+export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, warnPct: number): TicketRow {
+  const pct = contextPct(t.contextTokens)
+  const stages = STAGES.map((s) => ({ id: s.id, label: s.label, status: t.stages[s.id]?.status ?? 'pending', model: t.stages[s.id]?.model ?? null }))
+  return {
+    id: t.identifier,
+    title: t.title,
+    url: t.url ?? null,
+    project: projects[t.projectId]?.name ?? t.projectId,
+    status: t.status,
+    icon: STATUS_ICON[t.status],
+    label: STATUS_LABEL[t.status],
+    tone: STATUS_TONE[t.status],
+    stage: t.stage ?? null,
+    stageLabel: stageLabel(t.stage),
+    done: stages.filter((s) => s.status === 'done').length,
+    total: STAGES.length,
+    stages,
+    contextPct: pct,
+    compactDue: pct !== null && pct >= warnPct && (t.status === 'running' || t.status === 'needs_input'),
+    branchKey: t.identifier.toLowerCase(),
+    prUrl: t.prUrl ?? null,
+    updatedAt: t.updatedAt
+  }
+}
+
+export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[], opts: { actionCenterUrl: string; compactWarnPct: number }): Snapshot {
+  const byId = Object.fromEntries(projects.map((p) => [p.id, p]))
+  const rows = tickets
+    .filter((t) => t.status !== 'closed')
+    .map((t) => toRow(t, byId, opts.compactWarnPct))
+    .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.id.localeCompare(b.id, 'en', { numeric: true }))
+  const counts = { blocked: 0, ready: 0, running: 0, needs_input: 0, failed: 0, done: 0, closed: 0 } as Record<TicketStatus, number>
+  for (const t of tickets) counts[t.status]++
+  return { tickets: rows, counts, ...opts }
+}
+
+/** The ticket a workspace belongs to, from its branch (sf/sri-12-...) or folder name (sri-12). */
+export function ticketForWorkspace(rows: TicketRow[], ctx: { branch?: string | null; displayName?: string | null } | null): TicketRow | null {
+  if (!ctx) return null
+  const key = /(?:^|\/)sf\/([a-z][a-z0-9]*-\d+)/.exec(ctx.branch ?? '')?.[1] ?? /^(?:\S+\s)?([A-Za-z][A-Za-z0-9]*-\d+)\b/.exec(ctx.displayName ?? '')?.[1]?.toLowerCase()
+  return rows.find((r) => r.branchKey === key) ?? null
+}
+
+export interface StatusBar {
+  text: string
+  tone: Tone
+  tooltip: string
+}
+
+export function statusBar(s: Snapshot): StatusBar {
+  const c = s.counts
+  const active = c.running + c.needs_input + c.failed
+  if (!s.tickets.length && !c.closed) return { text: 'Factory idle', tone: 'neutral', tooltip: 'No Software Factory tickets yet' }
+  const parts = [`${c.running}▶`]
+  if (c.needs_input) parts.push(`${c.needs_input}🔴`)
+  if (c.failed) parts.push(`${c.failed}❌`)
+  parts.push(`${c.done + c.closed}✅`)
+  const due = s.tickets.filter((t) => t.compactDue).map((t) => t.id)
+  return {
+    text: `Factory ${parts.join(' ')}`,
+    tone: c.needs_input || c.failed ? 'danger' : due.length ? 'warning' : active ? 'accent' : 'success',
+    tooltip: [`${active} active, ${c.ready} ready, ${c.blocked} blocked`, c.needs_input ? `Needs input: ${s.tickets.filter((t) => t.status === 'needs_input').map((t) => t.id).join(', ')}` : null, due.length ? `Compact soon: ${due.join(', ')}` : null]
+      .filter(Boolean)
+      .join('\n')
+  }
+}
+
+export interface Notice {
+  key: string // dedupe key
+  title: string
+  body: string
+}
+
+/** Notifications for changes between two snapshots: needs input, failed, done, compaction due. */
+export function transitions(prev: Record<string, { status: TicketStatus; stage: string | null; compactDue: boolean }>, next: Snapshot): Notice[] {
+  const out: Notice[] = []
+  for (const t of next.tickets) {
+    const p = prev[t.id]
+    const stage = t.stageLabel ? ` (${t.stageLabel})` : ''
+    if (t.status !== p?.status) {
+      if (t.status === 'needs_input') out.push({ key: `${t.id}:input:${t.stage}`, title: `${t.id} needs your input`, body: `${t.title}${stage}` })
+      if (t.status === 'failed') out.push({ key: `${t.id}:failed:${t.stage}`, title: `${t.id} failed${stage}`, body: t.title })
+      if (t.status === 'done' && p) out.push({ key: `${t.id}:done`, title: `${t.id} done ✅`, body: t.title })
+    }
+    if (t.compactDue && !(p?.compactDue && p.stage === t.stage)) out.push({ key: `${t.id}:compact:${t.stage}`, title: `${t.id}: context ${t.contextPct}%`, body: 'Compaction runs before the next stage; compact now from the Software Factory panel if the agent is idle.' })
+  }
+  return out
+}
+
+export function memo(s: Snapshot): Record<string, { status: TicketStatus; stage: string | null; compactDue: boolean }> {
+  return Object.fromEntries(s.tickets.map((t) => [t.id, { status: t.status, stage: t.stage, compactDue: t.compactDue }]))
+}
+
+export function expandHome(p: string, home: string): string {
+  return p === '~' ? home : p.startsWith('~/') ? `${home}/${p.slice(2)}` : p
+}
