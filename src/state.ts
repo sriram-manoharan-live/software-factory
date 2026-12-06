@@ -1,0 +1,167 @@
+// Durable factory state: one JSON file per project and per ticket under <home>/state.
+// Writes are atomic (tmp + rename) and read-modify-write runs under a mkdir lock, so the
+// conductor, the agent's `sf stage` calls and the Action Center can share a ticket safely.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { StageId } from './config.ts'
+import { sleepMs } from './exec.ts'
+import type { AgentState, TicketStatus } from './status.ts'
+
+export interface ProjectRecord {
+  id: string // Linear project id
+  name: string
+  slug: string
+  url?: string
+  repo?: string // owner/name on GitHub
+  localPath?: string
+  orcaRepoId?: string
+  phase: 'detected' | 'bootstrapped' | 'planned'
+  createdAt: number
+  updatedAt: number
+}
+
+export type StageRunStatus = 'running' | 'done' | 'failed' | 'skipped'
+
+export interface StageRun {
+  status: StageRunStatus
+  model?: string
+  startedAt?: number
+  finishedAt?: number
+  note?: string
+}
+
+export interface TicketRecord {
+  identifier: string
+  projectId: string
+  title: string
+  url?: string
+  estimate?: number | null
+  labels?: string[]
+  worktreePath?: string
+  worktreeSelector?: string
+  agentTerminal?: string
+  conductorTerminal?: string
+  sessionId?: string | null
+  stage?: StageId | null
+  stages: Partial<Record<StageId, StageRun>>
+  status: TicketStatus
+  agentState?: AgentState | null
+  contextTokens?: number | null
+  /** Set when the agent reports the current stage done; cleared when the next stage starts. */
+  stageDoneThisTurn?: boolean
+  prUrl?: string | null
+  updatedAt: number
+}
+
+export class Store {
+  readonly root: string
+  readonly now: () => number
+  constructor(home: string, now: () => number = Date.now) {
+    this.root = join(home, 'state')
+    this.now = now
+    mkdirSync(join(this.root, 'projects'), { recursive: true })
+    mkdirSync(join(this.root, 'tickets'), { recursive: true })
+  }
+
+  private file(kind: 'projects' | 'tickets', id: string): string {
+    if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid ${kind} id: ${id}`)
+    return join(this.root, kind, `${id}.json`)
+  }
+
+  private read<T>(path: string): T | null {
+    return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as T) : null
+  }
+
+  private write(path: string, value: unknown): void {
+    const tmp = `${path}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n')
+    renameSync(tmp, path)
+  }
+
+  /** Run fn while holding an exclusive lock on path (stale locks older than staleMs are broken). */
+  withLock<T>(path: string, fn: () => T, opts = { timeoutMs: 10_000, staleMs: 30_000 }): T {
+    const lock = `${path}.lock`
+    const start = this.now()
+    for (;;) {
+      try {
+        mkdirSync(lock)
+        break
+      } catch {
+        let age = 0
+        try {
+          age = Date.now() - statSync(lock).mtimeMs
+        } catch {
+          continue // lock vanished between mkdir and stat: retry immediately
+        }
+        if (age > opts.staleMs) {
+          rmdirSync(lock)
+          continue
+        }
+        if (this.now() - start > opts.timeoutMs) throw new Error(`timed out waiting for lock ${lock}`)
+        sleepMs(25)
+      }
+    }
+    try {
+      return fn()
+    } finally {
+      rmdirSync(lock)
+    }
+  }
+
+  getProject(id: string): ProjectRecord | null {
+    return this.read<ProjectRecord>(this.file('projects', id))
+  }
+
+  listProjects(): ProjectRecord[] {
+    return this.list<ProjectRecord>('projects').sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  putProject(p: Omit<ProjectRecord, 'updatedAt'>): ProjectRecord {
+    const rec = { ...p, updatedAt: this.now() }
+    const path = this.file('projects', p.id)
+    this.withLock(path, () => this.write(path, rec))
+    return rec
+  }
+
+  updateProject(id: string, fn: (p: ProjectRecord) => ProjectRecord): ProjectRecord {
+    const path = this.file('projects', id)
+    return this.withLock(path, () => {
+      const cur = this.read<ProjectRecord>(path)
+      if (!cur) throw new Error(`unknown project: ${id}`)
+      const next = { ...fn(cur), updatedAt: this.now() }
+      this.write(path, next)
+      return next
+    })
+  }
+
+  getTicket(id: string): TicketRecord | null {
+    return this.read<TicketRecord>(this.file('tickets', id))
+  }
+
+  listTickets(projectId?: string): TicketRecord[] {
+    return this.list<TicketRecord>('tickets').filter((t) => !projectId || t.projectId === projectId)
+  }
+
+  /** Create-or-update a ticket under its lock. fn receives null when the ticket is new. */
+  upsertTicket(id: string, fn: (t: TicketRecord | null) => Omit<TicketRecord, 'updatedAt'>): TicketRecord {
+    const path = this.file('tickets', id)
+    return this.withLock(path, () => {
+      const next = { ...fn(this.read<TicketRecord>(path)), updatedAt: this.now() }
+      this.write(path, next)
+      return next
+    })
+  }
+
+  updateTicket(id: string, fn: (t: TicketRecord) => Omit<TicketRecord, 'updatedAt'>): TicketRecord {
+    return this.upsertTicket(id, (t) => {
+      if (!t) throw new Error(`unknown ticket: ${id}`)
+      return fn(t)
+    })
+  }
+
+  private list<T>(kind: 'projects' | 'tickets'): T[] {
+    return readdirSync(join(this.root, kind))
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(readFileSync(join(this.root, kind, f), 'utf8')) as T)
+  }
+}

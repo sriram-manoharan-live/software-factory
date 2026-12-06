@@ -1,0 +1,116 @@
+// Action Center: a localhost web app + JSON API over the factory.
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
+import { STAGE_IDS } from './config.ts'
+import { actOnTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
+import { modelFor, STAGES } from './pipeline.ts'
+
+const STATIC: Record<string, string> = {
+  '/': 'index.html',
+  '/app.js': 'app.js',
+  '/styles.css': 'styles.css'
+}
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' }
+const ID = /^[A-Za-z0-9_.-]+$/
+
+export interface ApiResponse {
+  status: number
+  body: unknown
+}
+
+export class ViewCache {
+  readonly ttlMs: number
+  readonly now: () => number
+  private entries = new Map<string, { at: number; view: ProjectView }>()
+  constructor(ttlMs: number, now: () => number = Date.now) {
+    this.ttlMs = ttlMs
+    this.now = now
+  }
+  get(id: string, load: () => ProjectView): ProjectView {
+    const hit = this.entries.get(id)
+    if (hit && this.now() - hit.at < this.ttlMs) return hit.view
+    const view = load()
+    this.entries.set(id, { at: this.now(), view })
+    return view
+  }
+  clear(): void {
+    this.entries.clear()
+  }
+}
+
+/** Route one API call. Pure apart from what the factory verbs do. */
+export function api(d: Deps, cache: ViewCache, method: string, path: string, body: Record<string, unknown>): ApiResponse {
+  const parts = path.split('/').filter(Boolean) // ['api', ...]
+  const [, res, id, verb] = parts
+  if (id !== undefined && !ID.test(id)) return { status: 400, body: { error: 'invalid id' } }
+  if (method === 'GET' && res === 'projects' && !id) {
+    return {
+      status: 200,
+      body: d.store.listProjects().map((p) => {
+        const tickets = d.store.listTickets(p.id)
+        return { ...p, active: tickets.filter((t) => ['running', 'needs_input', 'failed'].includes(t.status)).length, needsInput: tickets.filter((t) => t.status === 'needs_input').length, done: tickets.filter((t) => t.status === 'done' || t.status === 'closed').length }
+      })
+    }
+  }
+  if (method === 'GET' && res === 'projects' && id && !verb) return { status: 200, body: cache.get(id, () => projectView(d, id)) }
+  if (method === 'GET' && res === 'pipeline') {
+    return { status: 200, body: { stages: STAGES.map((s) => ({ ...s, model: modelFor(s.id, {}, d.cfg) })), complexModel: d.cfg.complexModel, context: d.cfg.context, autoCompactPct: d.cfg.agent.autoCompactPct } }
+  }
+  if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {
+    cache.clear()
+    return { status: 200, body: { started: startReady(d, id) } }
+  }
+  if (method === 'POST' && res === 'tickets' && id) {
+    cache.clear()
+    if (verb === 'start') return { status: 200, body: startTicket(d, id, { force: body.force === true }) }
+    if (verb === 'act') return { status: 200, body: actOnTicket(d, id, typeof body.prompt === 'string' ? body.prompt : undefined) }
+    if (verb === 'close') return { status: 200, body: closeTicket(d, id) }
+  }
+  return { status: 404, body: { error: `no route for ${method} ${path}`, stages: STAGE_IDS } }
+}
+
+function send(res: ServerResponse, status: number, type: string, body: string): void {
+  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  res.end(body)
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = ''
+  for await (const chunk of req) {
+    raw += chunk
+    if (raw.length > 64 * 1024) throw new Error('body too large')
+  }
+  if (!raw) return {}
+  const parsed = JSON.parse(raw)
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {}
+}
+
+/** Same-origin guard: mutations must be JSON from this page (blocks cross-site form posts). */
+export function allowedMutation(req: Pick<IncomingMessage, 'headers'>): boolean {
+  const ct = String(req.headers['content-type'] ?? '')
+  const origin = req.headers.origin
+  const host = req.headers.host
+  return ct.startsWith('application/json') && (!origin || origin === `http://${host}`)
+}
+
+export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCache(4000)): Server {
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    try {
+      if (req.method === 'GET' && STATIC[url.pathname]) {
+        const file = STATIC[url.pathname]
+        return send(res, 200, TYPES[file.split('.').pop() as string], readFileSync(join(webRoot, file), 'utf8'))
+      }
+      if (url.pathname.startsWith('/api/')) {
+        if (req.method !== 'GET' && !allowedMutation(req)) return send(res, 403, 'application/json', JSON.stringify({ error: 'cross-origin or non-JSON request refused' }))
+        const body = req.method === 'POST' ? await readBody(req) : {}
+        const r = api(d, cache, req.method as string, url.pathname, body)
+        return send(res, r.status, 'application/json', JSON.stringify(r.body))
+      }
+      return send(res, 404, 'text/plain', 'not found')
+    } catch (e) {
+      return send(res, 500, 'application/json', JSON.stringify({ error: (e as Error).message }))
+    }
+  })
+}

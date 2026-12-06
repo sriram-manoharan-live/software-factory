@@ -1,0 +1,130 @@
+// Factory configuration: built-in defaults deep-merged with ~/.software-factory/config.json.
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export const STAGE_IDS = [
+  'plan',
+  'implement',
+  'commit_push',
+  'advisor',
+  'simplify',
+  'security_review',
+  'code_review',
+  'sync_main',
+  'push',
+  'qa',
+  'merge'
+] as const
+export type StageId = (typeof STAGE_IDS)[number]
+
+export type ContextAction = 'none' | 'compact' | 'clear'
+
+export interface FactoryConfig {
+  home: string
+  linear: {
+    workspaceId: string
+    teamKey: string
+    apiKeyFile: string
+    states: { inProgress: string; review: string; done: string }
+  }
+  github: { owner: string; visibility: 'private' | 'public' }
+  orca: { bin: string; projectsRoot: string }
+  agent: {
+    command: string
+    permissionMode: string
+    /** Claude Code auto-compact threshold (percent of the context window). */
+    autoCompactPct: number
+  }
+  /** Model per stage; `default` covers anything not listed. */
+  models: Record<StageId | 'default', string>
+  /** Tickets with estimate >= complexEstimate (or label `complex`) use complexModel for implement. */
+  complexModel: string
+  complexEstimate: number
+  context: {
+    /** Window size used to turn token counts into a percentage. */
+    windowTokens: number
+    /** Compact at the next stage boundary once the session holds this many tokens. */
+    compactAtTokens: number
+    /** Stages that always start from a compacted context. */
+    compactBefore: StageId[]
+    /** Stages that always start from a cleared context (fresh eyes). */
+    clearBefore: StageId[]
+  }
+  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; maxParallel: number }
+  server: { host: string; port: number }
+}
+
+export function defaultConfig(home = join(homedir(), '.software-factory')): FactoryConfig {
+  return {
+    home,
+    linear: {
+      workspaceId: '',
+      teamKey: '',
+      apiKeyFile: join(home, 'linear.key'),
+      states: { inProgress: 'In Progress', review: 'In Review', done: 'Done' }
+    },
+    github: { owner: '', visibility: 'private' },
+    orca: { bin: 'orca', projectsRoot: join(homedir(), 'orca', 'projects') },
+    agent: { command: 'claude', permissionMode: 'acceptEdits', autoCompactPct: 75 },
+    models: {
+      default: 'claude-sonnet-5-5',
+      plan: 'claude-opus-5-5',
+      implement: 'claude-sonnet-5-5',
+      commit_push: 'claude-haiku-5-5',
+      advisor: 'claude-opus-5-5',
+      simplify: 'claude-sonnet-5-5',
+      security_review: 'claude-opus-5-5',
+      code_review: 'claude-opus-5-5',
+      sync_main: 'claude-sonnet-5-5',
+      push: 'claude-haiku-5-5',
+      qa: 'claude-sonnet-5-5',
+      merge: 'claude-haiku-5-5'
+    },
+    complexModel: 'claude-opus-5-5',
+    complexEstimate: 5,
+    context: {
+      windowTokens: 200_000,
+      compactAtTokens: 120_000,
+      compactBefore: ['advisor', 'code_review'],
+      clearBefore: ['qa']
+    },
+    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, maxParallel: 4 },
+    server: { host: '127.0.0.1', port: 4777 }
+  }
+}
+
+type Plain = Record<string, unknown>
+const isPlain = (v: unknown): v is Plain => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function deepMerge<T>(base: T, over: unknown): T {
+  if (!isPlain(base) || !isPlain(over)) return (over === undefined ? base : over) as T
+  const out: Plain = { ...base }
+  for (const [k, v] of Object.entries(over)) out[k] = deepMerge((base as Plain)[k], v)
+  return out as T
+}
+
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SF_CONFIG ?? join(env.SF_HOME ?? join(homedir(), '.software-factory'), 'config.json')
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): FactoryConfig {
+  const base = defaultConfig(env.SF_HOME ?? join(homedir(), '.software-factory'))
+  const path = configPath(env)
+  if (!existsSync(path)) return base
+  const cfg = deepMerge(base, JSON.parse(readFileSync(path, 'utf8')))
+  validateConfig(cfg)
+  return cfg
+}
+
+export function validateConfig(cfg: FactoryConfig): void {
+  const problems: string[] = []
+  for (const s of cfg.context.compactBefore.concat(cfg.context.clearBefore)) {
+    if (!(STAGE_IDS as readonly string[]).includes(s)) problems.push(`unknown stage in context policy: ${s}`)
+  }
+  for (const k of Object.keys(cfg.models)) {
+    if (k !== 'default' && !(STAGE_IDS as readonly string[]).includes(k)) problems.push(`unknown stage in models: ${k}`)
+  }
+  if (cfg.agent.autoCompactPct < 10 || cfg.agent.autoCompactPct > 95) problems.push('agent.autoCompactPct must be 10..95')
+  if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)
+}

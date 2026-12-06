@@ -1,0 +1,283 @@
+// Factory operations: the verbs behind `sf`, the Action Center API and the Orca plugin.
+import { join } from 'node:path'
+import type { FactoryConfig, StageId } from './config.ts'
+import type { Runner } from './exec.ts'
+import { bootstrapRepo, slugify } from './github.ts'
+import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
+import type { Linear, LinearIssue, LinearProject } from './linear.ts'
+import { pathSelector, type Orca } from './orca.ts'
+import { contextPct, firstStage, modelFor, STAGES, stageDef, stagePrompt } from './pipeline.ts'
+import type { ProjectRecord, Store, TicketRecord } from './state.ts'
+import { sidebarName, STATUS_COLOR, statusFromLinear, type TicketStatus } from './status.ts'
+
+export interface Deps {
+  cfg: FactoryConfig
+  run: Runner
+  store: Store
+  linear: Linear
+  orca: Orca
+  /** Absolute path of this factory checkout (for skills and the sf binary). */
+  factoryRoot: string
+}
+
+const ACTIVE: TicketStatus[] = ['running', 'needs_input', 'failed']
+
+export const sfCommand = (d: Deps): string => `node --no-warnings=ExperimentalWarning ${shq(join(d.factoryRoot, 'bin', 'sf.ts'))}`
+
+/** Shell-quote one argument for a POSIX shell. */
+export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
+
+// ---------- projects ----------
+
+/** Linear projects in "started" status the factory has not seen yet. */
+export async function detectNewProjects(d: Deps): Promise<LinearProject[]> {
+  const all = await d.linear.listProjects()
+  return all.filter((p) => p.statusType === 'started' && !d.store.getProject(p.id))
+}
+
+/** Create the repo, push it, register it in Orca, and start the planning agent. */
+export function bootstrapProject(d: Deps, p: LinearProject, opts: { launchPlanner: boolean } = { launchPlanner: true }): ProjectRecord {
+  const slug = slugify(p.name)
+  const repo = bootstrapRepo(d.cfg, d.run, { name: p.name, slug, description: p.description ?? '', url: p.url })
+  const orcaRepoId = d.orca.addRepo(repo.localPath)
+  const existing = d.store.getProject(p.id)
+  const rec = d.store.putProject({
+    id: p.id,
+    name: p.name,
+    slug,
+    url: p.url,
+    repo: repo.repo,
+    localPath: repo.localPath,
+    orcaRepoId,
+    phase: existing?.phase === 'planned' ? 'planned' : 'bootstrapped',
+    createdAt: existing?.createdAt ?? d.store.now()
+  })
+  if (opts.launchPlanner && rec.phase !== 'planned') {
+    const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${p.id}`)}`
+    d.orca.createTerminal(pathSelector(repo.localPath), `Plan: ${p.name}`, cmd, true)
+  }
+  return rec
+}
+
+export function markPlanned(d: Deps, projectId: string): ProjectRecord {
+  return d.store.updateProject(projectId, (p) => ({ ...p, phase: 'planned' }))
+}
+
+// ---------- graph / action center view ----------
+
+export interface TicketView {
+  id: string
+  title: string
+  url: string
+  level: number
+  blockedBy: string[]
+  blocks: string[]
+  status: TicketStatus
+  color: string
+  stage: StageId | null
+  stageLabel: string | null
+  stages: { id: StageId; label: string; status: string }[]
+  linearState: string
+  contextPct: number | null
+  hasTerminal: boolean
+  prUrl: string | null
+}
+
+export interface ProjectView {
+  project: ProjectRecord
+  tickets: TicketView[]
+  levels: string[][]
+  layout: Layout
+  ready: string[]
+  counts: Record<TicketStatus, number>
+}
+
+/** Status of one ticket from Linear plus the factory's own record. */
+export function ticketStatus(issue: LinearIssue, rec: TicketRecord | null, depsDone: boolean): TicketStatus {
+  if (rec && (ACTIVE.includes(rec.status) || rec.status === 'closed')) return rec.status
+  if (rec?.status === 'done') return 'done'
+  return statusFromLinear(issue.stateType, depsDone)
+}
+
+export function projectView(d: Deps, projectId: string): ProjectView {
+  const project = d.store.getProject(projectId)
+  if (!project) throw new Error(`unknown project: ${projectId}`)
+  const issues = d.linear.listProjectIssues(projectId)
+  const byId = Object.fromEntries(issues.map((i) => [i.identifier, i]))
+  const g: Graph = buildGraph(issues.map((i) => ({ id: i.identifier, title: i.title, blockedBy: d.linear.blockedBy(i.identifier) })))
+  const status: Record<string, TicketStatus> = {}
+  const resolve = (id: string): TicketStatus => {
+    if (status[id]) return status[id]
+    const depsDone = g.nodes[id].blockedBy.every((x) => ['done', 'closed'].includes(resolve(x)))
+    status[id] = ticketStatus(byId[id], d.store.getTicket(id), depsDone)
+    return status[id]
+  }
+  const tickets: TicketView[] = g.levels.flat().map((id) => {
+    const rec = d.store.getTicket(id)
+    const s = resolve(id)
+    return {
+      id,
+      title: byId[id].title,
+      url: byId[id].url,
+      level: g.nodes[id].level,
+      blockedBy: g.nodes[id].blockedBy,
+      blocks: g.nodes[id].blocks,
+      status: s,
+      color: STATUS_COLOR[s],
+      stage: rec?.stage ?? null,
+      stageLabel: rec?.stage ? stageDef(rec.stage).label : null,
+      stages: STAGES.map((st) => ({ id: st.id, label: st.label, status: rec?.stages[st.id]?.status ?? 'pending' })),
+      linearState: byId[id].stateName,
+      contextPct: contextPct(rec?.contextTokens ?? null, d.cfg),
+      hasTerminal: Boolean(rec?.agentTerminal),
+      prUrl: rec?.prUrl ?? null
+    }
+  })
+  const counts = { blocked: 0, ready: 0, running: 0, needs_input: 0, failed: 0, done: 0, closed: 0 } as Record<TicketStatus, number>
+  for (const t of tickets) counts[t.status]++
+  const isDone = (id: string) => ['done', 'closed'].includes(status[id])
+  const isActive = (id: string) => ACTIVE.includes(status[id])
+  return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts }
+}
+
+// ---------- tickets ----------
+
+export function branchFor(issue: Pick<LinearIssue, 'identifier' | 'title'>): string {
+  return `sf/${issue.identifier.toLowerCase()}-${slugify(issue.title).slice(0, 40).replace(/-+$/, '')}`
+}
+
+export function agentLaunchCommand(d: Deps, model: string): string {
+  return `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=${d.cfg.agent.autoCompactPct} ${d.cfg.agent.command} --model ${model} --permission-mode ${d.cfg.agent.permissionMode}`
+}
+
+/** Create the ticket's workspace, agent pane and conductor pane. The conductor sends stage prompts. */
+export function startTicket(d: Deps, identifier: string, opts: { force?: boolean } = {}): TicketRecord {
+  const existing = d.store.getTicket(identifier)
+  if (existing?.agentTerminal && d.orca.terminalAlive(existing.agentTerminal)) {
+    throw new Error(`${identifier} is already running; use \`sf act ${identifier}\` to prompt it`)
+  }
+  const issue = d.linear.getIssue(identifier)
+  if (!issue.projectId) throw new Error(`${identifier} has no Linear project`)
+  const project = d.store.getProject(issue.projectId)
+  if (!project?.orcaRepoId || !project.localPath) throw new Error(`project for ${identifier} is not bootstrapped; run \`sf project bootstrap ${issue.projectId}\``)
+  if (!opts.force) {
+    const open = d.linear.blockedBy(identifier).filter((b) => {
+      const r = d.store.getTicket(b)
+      return !(r && ['done', 'closed'].includes(r.status)) && d.linear.getIssue(b).stateType !== 'completed'
+    })
+    if (open.length) throw new Error(`${identifier} is blocked by ${open.join(', ')} (pass --force to start anyway)`)
+  }
+  const wt =
+    existing?.worktreePath && existing.worktreeSelector
+      ? { path: existing.worktreePath }
+      : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), identifier)
+  const selector = pathSelector(wt.path)
+  const firstModel = modelFor(firstStage(), issue, d.cfg)
+  const agentTerminal = d.orca.createTerminal(selector, `${identifier} agent`, agentLaunchCommand(d, firstModel), true)
+  const conductorTerminal = d.orca.splitTerminal(agentTerminal, `${sfCommand(d)} conduct ${identifier}`)
+  d.linear.setState(identifier, d.cfg.linear.states.inProgress)
+  const rec = d.store.upsertTicket(identifier, (t) => ({
+    identifier,
+    projectId: issue.projectId as string,
+    title: issue.title,
+    url: issue.url,
+    estimate: issue.estimate,
+    labels: issue.labels,
+    worktreePath: wt.path,
+    worktreeSelector: selector,
+    agentTerminal,
+    conductorTerminal,
+    sessionId: null,
+    stage: t?.stage ?? null,
+    stages: t?.stages ?? {},
+    status: 'running',
+    agentState: null,
+    contextTokens: null,
+    stageDoneThisTurn: false,
+    prUrl: t?.prUrl ?? null
+  }))
+  syncSidebar(d, rec)
+  return rec
+}
+
+/** Called by the agent (through `sf stage`) when it finishes or fails a stage. */
+export function reportStage(d: Deps, identifier: string, stage: StageId, outcome: 'done' | 'fail', note?: string, prUrl?: string): TicketRecord {
+  stageDef(stage)
+  const rec = d.store.updateTicket(identifier, (t) => ({
+    ...t,
+    stages: {
+      ...t.stages,
+      [stage]: { ...t.stages[stage], status: outcome === 'done' ? 'done' : 'failed', finishedAt: d.store.now(), ...(note ? { note } : {}) }
+    },
+    stageDoneThisTurn: t.stage === stage ? outcome === 'done' : t.stageDoneThisTurn,
+    status: outcome === 'fail' ? 'failed' : t.status === 'failed' ? 'running' : t.status,
+    prUrl: prUrl ?? t.prUrl ?? null
+  }))
+  if (prUrl) d.linear.attach(identifier, prUrl, 'Pull request')
+  syncSidebar(d, rec)
+  return rec
+}
+
+/** Run a prompt in the ticket's agent terminal (Action Center / plugin action button). */
+export function actOnTicket(d: Deps, identifier: string, prompt?: string): { started: boolean; prompt: string | null } {
+  const rec = d.store.getTicket(identifier)
+  if (!rec?.agentTerminal || !d.orca.terminalAlive(rec.agentTerminal)) {
+    startTicket(d, identifier, { force: true })
+    return { started: true, prompt: null }
+  }
+  const text = prompt?.trim() || (rec.stage ? stagePrompt(identifier, rec.stage) : stagePrompt(identifier, firstStage()))
+  d.orca.send(rec.agentTerminal, text)
+  d.orca.focus(rec.agentTerminal)
+  d.store.updateTicket(identifier, (t) => ({ ...t, status: t.status === 'failed' || t.status === 'needs_input' ? 'running' : t.status }))
+  return { started: false, prompt: text }
+}
+
+export function closeTicket(d: Deps, identifier: string): TicketRecord {
+  const rec = d.store.getTicket(identifier)
+  if (!rec) throw new Error(`unknown ticket: ${identifier}`)
+  if (rec.status !== 'done') throw new Error(`${identifier} is ${rec.status}; only done tickets can be closed`)
+  if (rec.worktreeSelector) d.orca.removeWorktree(rec.worktreeSelector)
+  return d.store.updateTicket(identifier, (t) => ({ ...t, status: 'closed', agentTerminal: undefined, conductorTerminal: undefined }))
+}
+
+export function postQaReport(d: Deps, identifier: string, report: { passed: number; failed: number; summary: string; details: string }): void {
+  const verdict = report.failed === 0 ? '✅ PASS' : '❌ FAIL'
+  d.linear.comment(
+    identifier,
+    [`## Manual QA: ${verdict}`, '', `**${report.passed} passed, ${report.failed} failed**`, '', report.summary, '', '<details><summary>Test details</summary>', '', report.details, '', '</details>'].join('\n')
+  )
+}
+
+const BOARD: Record<TicketStatus, string> = {
+  blocked: 'todo',
+  ready: 'todo',
+  running: 'in-progress',
+  needs_input: 'in-progress',
+  failed: 'in-progress',
+  done: 'completed',
+  closed: 'completed'
+}
+
+/** Reflect a ticket's status in Orca's left pane (name + board column). */
+export function syncSidebar(d: Deps, rec: TicketRecord): void {
+  if (!rec.worktreeSelector || rec.status === 'closed') return
+  const label = rec.stage ? stageDef(rec.stage).label : null
+  const reviewing = rec.stage && ['advisor', 'simplify', 'security_review', 'code_review', 'qa'].includes(rec.stage)
+  d.orca.setWorkspace(rec.worktreeSelector, {
+    displayName: sidebarName(rec.identifier, rec.title, rec.status, label),
+    status: rec.status === 'running' && reviewing ? 'in-review' : BOARD[rec.status]
+  })
+}
+
+/** Start every ready ticket of a project, up to pipeline.maxParallel running at once. */
+export function startReady(d: Deps, projectId: string): string[] {
+  const view = projectView(d, projectId)
+  const running = view.counts.running + view.counts.needs_input
+  const slots = Math.max(0, d.cfg.pipeline.maxParallel - running)
+  const started: string[] = []
+  for (const id of view.ready.slice(0, slots)) {
+    startTicket(d, id)
+    started.push(id)
+  }
+  return started
+}

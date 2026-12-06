@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Software Factory</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">◆ Software Factory <span class="muted">Action Center</span></div>
+    <div class="legend" id="legend"></div>
+  </header>
+  <div class="shell">
+    <nav class="projects" aria-label="Projects">
+      <h2>Projects</h2>
+      <ul id="project-list"><li class="muted">Loading…</li></ul>
+    </nav>
+    <main id="main">
+      <section class="empty muted">Pick a project to see its dependency tree.</section>
+    </main>
+    <aside id="drawer" class="drawer" hidden></aside>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

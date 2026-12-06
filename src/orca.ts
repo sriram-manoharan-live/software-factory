@@ -1,0 +1,144 @@
+// Orca adapter: repos, per-ticket workspaces, terminals and agent state through the `orca` CLI.
+import type { FactoryConfig } from './config.ts'
+import { runJson, type Runner } from './exec.ts'
+import type { AgentState } from './status.ts'
+
+export interface OrcaWorktree {
+  id: string
+  path: string
+  branch: string | null
+  displayName?: string
+  repoId?: string
+}
+
+export interface OrcaAgent {
+  state: AgentState
+  worktreeId: string
+  terminal?: string | null
+  sessionId?: string | null
+  kind?: string
+}
+
+/** Orca worktree selector for a path. */
+export const pathSelector = (p: string): string => `path:${p}`
+
+export class Orca {
+  readonly cfg: FactoryConfig
+  readonly run: Runner
+  constructor(cfg: FactoryConfig, run: Runner) {
+    this.cfg = cfg
+    this.run = run
+  }
+
+  private call<T>(args: string[]): T {
+    return runJson<T>(this.run, this.cfg.orca.bin, [...args, '--json'])
+  }
+
+  listRepos(): { id: string; path: string; displayName: string }[] {
+    return this.call<{ repos: { id: string; path: string; displayName: string }[] }>(['repo', 'list']).repos
+  }
+
+  /** Register a local checkout as an Orca project (left-pane group); idempotent by path. */
+  addRepo(path: string): string {
+    const existing = this.listRepos().find((r) => r.path === path)
+    if (existing) return existing.id
+    return this.call<{ repo: { id: string } }>(['repo', 'add', '--path', path]).repo.id
+  }
+
+  /** Create the ticket's workspace on its own branch. */
+  createWorktree(repoId: string, name: string, branch: string, linearIssue: string): OrcaWorktree {
+    const r = this.call<{ worktree: { id: string; path: string; branch: string | null; displayName?: string; repoId?: string } }>([
+      'worktree',
+      'create',
+      '--repo',
+      `id:${repoId}`,
+      '--name',
+      name,
+      '--branch',
+      branch,
+      '--linear-issue',
+      linearIssue,
+      '--no-parent'
+    ])
+    return r.worktree
+  }
+
+  setWorkspace(selector: string, opts: { displayName?: string; status?: string; comment?: string }): void {
+    const args = ['worktree', 'set', '--worktree', selector]
+    if (opts.displayName !== undefined) args.push('--display-name', opts.displayName)
+    if (opts.status !== undefined) args.push('--workspace-status', opts.status)
+    if (opts.comment !== undefined) args.push('--comment', opts.comment)
+    this.call(args)
+  }
+
+  removeWorktree(selector: string): void {
+    this.call(['worktree', 'rm', '--worktree', selector, '--force'])
+  }
+
+  createTerminal(selector: string, title: string, command: string, focus = false): string {
+    const args = ['terminal', 'create', '--worktree', selector, '--title', title, '--command', command]
+    if (focus) args.push('--focus')
+    return this.call<{ terminal: { handle: string } }>(args).terminal.handle
+  }
+
+  splitTerminal(handle: string, command: string): string {
+    return this.call<{ terminal?: { handle: string }; handle?: string }>(['terminal', 'split', '--terminal', handle, '--direction', 'horizontal', '--command', command]).terminal?.handle ?? ''
+  }
+
+  /** Type text into a terminal; with enter it submits (bracketed paste into a recognized agent). */
+  send(handle: string, text: string, enter = true): void {
+    const args = ['terminal', 'send', '--terminal', handle, '--text', text]
+    if (enter) args.push('--enter')
+    this.call(args)
+  }
+
+  focus(handle: string): void {
+    this.call(['terminal', 'switch', '--terminal', handle])
+  }
+
+  closeTerminal(handle: string): void {
+    this.call(['terminal', 'close', '--terminal', handle, '--tab'])
+  }
+
+  terminalAlive(handle: string): boolean {
+    try {
+      const r = this.call<{ terminal: { status?: string; connected?: boolean } }>(['terminal', 'show', '--terminal', handle])
+      return r.terminal.status !== 'exited' && r.terminal.connected !== false
+    } catch {
+      return false
+    }
+  }
+
+  /** Wait until the terminal's TUI is idle (agent ready for input). */
+  waitIdle(handle: string, timeoutMs: number): boolean {
+    try {
+      this.call(['terminal', 'wait', '--terminal', handle, '--for', 'tui-idle', '--timeout-ms', String(timeoutMs)])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Agents in a workspace, newest state first as Orca reports them. */
+  agents(selector: string): OrcaAgent[] {
+    const r = this.call<{ agents: { state: AgentState; worktreeId: string; terminalHandle?: string | null; terminal?: string | null; sessionId?: string | null; orcaSessionId?: string; kind?: string }[] }>([
+      'agent',
+      'list',
+      '--worktree',
+      selector
+    ])
+    return r.agents.map((a) => ({
+      state: a.state,
+      worktreeId: a.worktreeId,
+      terminal: a.terminalHandle ?? a.terminal ?? null,
+      sessionId: a.sessionId ?? a.orcaSessionId ?? null,
+      kind: a.kind
+    }))
+  }
+
+  /** Live state of the agent running in a given terminal (or the only agent in the workspace). */
+  agentState(selector: string, terminal?: string): OrcaAgent | null {
+    const all = this.agents(selector)
+    return all.find((a) => terminal && a.terminal === terminal) ?? (all.length === 1 ? all[0] : null)
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "software-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Linear-driven software factory for Orca: plans projects, builds dependency trees, runs each ticket through a staged agent pipeline.",
+  "type": "module",
+  "bin": {
+    "sf": "./bin/sf.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 'test/**/*.test.ts'",
+    "test:fast": "node --test 'test/**/*.test.ts'",
+    "typecheck": "tsc -p .",
+    "plugin:test": "orca plugin test ./plugin --json",
+    "serve": "node bin/sf.ts serve"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.3"
+  }
+}

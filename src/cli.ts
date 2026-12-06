@@ -1,0 +1,290 @@
+// `sf` command dispatcher. Every verb is deterministic; agents call these instead of improvising.
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
+import { conduct } from './conductor.ts'
+import { actOnTicket, bootstrapProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
+import { applyPlan, validatePlan } from './plan.ts'
+import { modelFor, STAGES } from './pipeline.ts'
+import { STATUS_ICON } from './status.ts'
+
+export interface Io {
+  out: (s: string) => void
+  err: (s: string) => void
+  env: NodeJS.ProcessEnv
+}
+
+export interface Parsed {
+  pos: string[]
+  flags: Record<string, string | true>
+}
+
+export function parseArgs(argv: string[]): Parsed {
+  const pos: string[] = []
+  const flags: Record<string, string | true> = {}
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1)
+      else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--')) flags[a.slice(2)] = argv[++i]
+      else flags[a.slice(2)] = true
+    } else pos.push(a)
+  }
+  return { pos, flags }
+}
+
+export const USAGE = `sf — Software Factory
+
+Setup
+  sf install [--bin-dir <dir>] [--skills-dir <dir>]   Link skills into Claude Code, put sf on PATH
+  sf init --workspace <linearWorkspaceId> --team <KEY> [--owner <gh-owner>]
+  sf config                         Print the effective config
+
+Projects
+  sf projects                       List factory projects
+  sf watch [--dry-run]              Bootstrap Linear projects newly in "started" status
+  sf project create <name> [--description <text>]   Create a Linear project (needs API key)
+  sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
+  sf plan validate <plan.json>
+  sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
+  sf graph <projectId> [--json]     Dependency tree by stage
+  sf ready <projectId> [--start]    Tickets whose dependencies are done
+
+Tickets
+  sf start <ID> [--force]           Workspace + agent + conductor in Orca
+  sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
+  sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
+  sf conduct <ID>                   Drive the ticket through the pipeline (runs in its Orca pane)
+  sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
+  sf close <ID>                     Remove a done ticket's workspace
+  sf status [<ID>]                  Ticket status
+  sf model <stage> [--ticket <ID>]  Model the pipeline uses for a stage
+
+Action Center
+  sf serve [--port <n>]             Web app on http://127.0.0.1:4777
+`
+
+const need = (v: string | undefined, what: string): string => {
+  if (!v) throw new Error(`missing ${what}\n\n${USAGE}`)
+  return v
+}
+
+const asStage = (s: string | undefined): StageId => {
+  if (!s || !(STAGE_IDS as readonly string[]).includes(s)) throw new Error(`stage must be one of: ${STAGE_IDS.join(', ')}`)
+  return s as StageId
+}
+
+const readJson = (p: string): unknown => JSON.parse(readFileSync(p, 'utf8'))
+
+export interface CliHooks {
+  /** Start the Action Center HTTP server (bin/sf.ts binds a real port; tests record the call). */
+  listen: (d: Deps, port: number) => void
+}
+
+export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): Promise<number> {
+  const { pos, flags } = parseArgs(argv)
+  const [cmd, sub, ...rest] = pos
+  const json = flags.json === true
+  const print = (v: unknown) => io.out(typeof v === 'string' ? v : JSON.stringify(v, null, 2))
+
+  switch (cmd) {
+    case undefined:
+    case 'help':
+      io.out(USAGE)
+      return 0
+
+    case 'init': {
+      const path = configPath(io.env)
+      const cur: Partial<FactoryConfig> = existsSync(path) ? (readJson(path) as Partial<FactoryConfig>) : {}
+      const next = {
+        ...cur,
+        linear: { ...cur.linear, workspaceId: need(flags.workspace as string, '--workspace'), teamKey: need(flags.team as string, '--team') },
+        github: { ...cur.github, ...(typeof flags.owner === 'string' ? { owner: flags.owner } : {}) }
+      }
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, JSON.stringify(next, null, 2) + '\n')
+      print(`wrote ${path}`)
+      return 0
+    }
+
+    case 'config':
+      print(d.cfg)
+      return 0
+
+    case 'install': {
+      const skillsDir = typeof flags['skills-dir'] === 'string' ? flags['skills-dir'] : join(need(io.env.HOME, 'HOME'), '.claude', 'skills')
+      const binDir = typeof flags['bin-dir'] === 'string' ? flags['bin-dir'] : join(need(io.env.HOME, 'HOME'), '.local', 'bin')
+      print(install(d.factoryRoot, skillsDir, binDir).join('\n'))
+      return 0
+    }
+
+    case 'projects':
+      for (const p of d.store.listProjects()) print(`${p.phase.padEnd(12)} ${p.name}  ${p.repo ?? ''}  (${p.id})`)
+      return 0
+
+    case 'watch': {
+      const fresh = await detectNewProjects(d)
+      if (!fresh.length) print('no new started projects')
+      for (const p of fresh) {
+        if (flags['dry-run']) print(`would bootstrap ${p.name} (${p.id})`)
+        else {
+          const rec = bootstrapProject(d, p)
+          print(`bootstrapped ${rec.name} → ${rec.repo} (${rec.localPath}); planning agent started`)
+        }
+      }
+      return 0
+    }
+
+    case 'project': {
+      if (sub === 'create') {
+        const name = need(rest.join(' '), 'project name')
+        const p = await d.linear.createProject(name, typeof flags.description === 'string' ? flags.description : '')
+        print(json ? p : `created Linear project ${p.name} (${p.id}) ${p.url ?? ''}`)
+        return 0
+      }
+      if (sub === 'bootstrap') {
+        const id = need(rest[0], 'projectId')
+        const p = (await d.linear.listProjects()).find((x) => x.id === id)
+        if (!p) throw new Error(`Linear project ${id} not found`)
+        const rec = bootstrapProject(d, p, { launchPlanner: flags['no-planner'] !== true })
+        print(json ? rec : `bootstrapped ${rec.name} → ${rec.repo} at ${rec.localPath}`)
+        return 0
+      }
+      throw new Error(`unknown: sf project ${sub ?? ''}\n\n${USAGE}`)
+    }
+
+    case 'plan': {
+      const plan = validatePlan(readJson(need(rest[0], 'plan.json')))
+      if (sub === 'validate') {
+        print(`plan ok: ${plan.tickets.length} tickets`)
+        return 0
+      }
+      if (sub === 'apply') {
+        const applied = applyPlan(plan, d.linear, join(d.cfg.home, 'plans'))
+        if (d.store.getProject(plan.projectId)) markPlanned(d, plan.projectId)
+        print(json ? applied : Object.entries(applied.keys).map(([k, v]) => `${v}  ${k}`).join('\n'))
+        return 0
+      }
+      throw new Error(`unknown: sf plan ${sub}`)
+    }
+
+    case 'graph': {
+      const v = projectView(d, need(sub, 'projectId'))
+      if (json) return print(v), 0
+      v.levels.forEach((ids, i) => {
+        print(`Stage ${i + 1} (${ids.length} parallel)`)
+        for (const id of ids) {
+          const t = v.tickets.find((x) => x.id === id)!
+          print(`  ${STATUS_ICON[t.status]} ${id} ${t.title}${t.blockedBy.length ? `  ← ${t.blockedBy.join(', ')}` : ''}${t.stageLabel ? `  [${t.stageLabel}]` : ''}`)
+        }
+      })
+      return 0
+    }
+
+    case 'ready': {
+      const id = need(sub, 'projectId')
+      if (flags.start) print(`started: ${startReady(d, id).join(', ') || 'none'}`)
+      else print(projectView(d, id).ready.join('\n') || 'none ready')
+      return 0
+    }
+
+    case 'start': {
+      const r = startTicket(d, need(sub, 'ticket id'), { force: flags.force === true })
+      print(json ? r : `${r.identifier} started in ${r.worktreePath}`)
+      return 0
+    }
+
+    case 'stage': {
+      const id = need(sub, 'ticket id')
+      const stage = asStage(rest[0])
+      const outcome = rest[1]
+      if (outcome !== 'done' && outcome !== 'fail') throw new Error('outcome must be done or fail')
+      const r = reportStage(d, id, stage, outcome, typeof flags.note === 'string' ? flags.note : undefined, typeof flags.pr === 'string' ? flags.pr : undefined)
+      print(`${id} ${stage} ${outcome} (status ${r.status})`)
+      return 0
+    }
+
+    case 'act': {
+      const r = actOnTicket(d, need(sub, 'ticket id'), rest.join(' ') || undefined)
+      print(r.started ? `${sub} started` : `${sub} ← ${r.prompt}`)
+      return 0
+    }
+
+    case 'conduct': {
+      const id = need(sub, 'ticket id')
+      io.out(`conductor for ${id}: pipeline ${STAGES.map((s) => s.label).join(' → ')}`)
+      const final = conduct(d, id, { log: (l) => io.out(`[${new Date().toISOString().slice(11, 19)}] ${l}`) })
+      io.out(`conductor for ${id} exited: ${final}`)
+      return 0
+    }
+
+    case 'qa-report': {
+      const id = need(sub, 'ticket id')
+      const r = readJson(need(rest[0], 'report.json')) as { passed: number; failed: number; summary: string; details: string }
+      if (typeof r.passed !== 'number' || typeof r.failed !== 'number' || typeof r.summary !== 'string') throw new Error('report needs passed, failed, summary, details')
+      postQaReport(d, id, { ...r, details: String(r.details ?? '') })
+      print(`posted QA report to ${id}`)
+      return r.failed === 0 ? 0 : 2
+    }
+
+    case 'close':
+      print(`${closeTicket(d, need(sub, 'ticket id')).identifier} closed`)
+      return 0
+
+    case 'status': {
+      const ts = sub ? [d.store.getTicket(sub)].filter((t) => t !== null) : d.store.listTickets()
+      if (sub && !ts.length) throw new Error(`unknown ticket: ${sub}`)
+      if (json) return print(ts), 0
+      for (const t of ts) print(`${STATUS_ICON[t.status]} ${t.identifier.padEnd(9)} ${t.status.padEnd(11)} ${t.stage ?? '-'}  ${t.title}`)
+      return 0
+    }
+
+    case 'model': {
+      const stage = asStage(sub)
+      const t = typeof flags.ticket === 'string' ? d.store.getTicket(flags.ticket) : null
+      print(modelFor(stage, t ?? {}, d.cfg))
+      return 0
+    }
+
+    case 'serve': {
+      const port = typeof flags.port === 'string' ? Number(flags.port) : d.cfg.server.port
+      hooks.listen(d, port)
+      return 0
+    }
+
+    default:
+      io.err(`unknown command: ${cmd}\n\n${USAGE}`)
+      return 64
+  }
+}
+
+/** Symlink each skill into skillsDir (replacing only our own links) and write an `sf` wrapper. */
+export function install(factoryRoot: string, skillsDir: string, binDir: string): string[] {
+  const done: string[] = []
+  mkdirSync(skillsDir, { recursive: true })
+  mkdirSync(binDir, { recursive: true })
+  for (const name of readdirSync(join(factoryRoot, 'skills'))) {
+    const target = join(skillsDir, name)
+    if (existsSync(target) || isLink(target)) {
+      if (!isLink(target)) throw new Error(`${target} exists and is not a Software Factory link; remove it first`)
+      unlinkSync(target)
+    }
+    symlinkSync(join(factoryRoot, 'skills', name), target)
+    done.push(`skill ${name} → ${target}`)
+  }
+  const wrapper = join(binDir, 'sf')
+  writeFileSync(wrapper, `#!/bin/sh\nexec node --no-warnings=ExperimentalWarning ${JSON.stringify(join(factoryRoot, 'bin', 'sf.ts'))} "$@"\n`)
+  chmodSync(wrapper, 0o755)
+  done.push(`sf → ${wrapper}`)
+  return done
+}
+
+const isLink = (p: string): boolean => {
+  try {
+    return lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+

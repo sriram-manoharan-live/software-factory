@@ -1,0 +1,214 @@
+// Linear adapter. Issue work goes through `orca linear` (already signed in through Orca);
+// project listing with status and project creation use Linear GraphQL with the API key in
+// <home>/linear.key, because the Orca CLI has no project-create command.
+import { existsSync, readFileSync } from 'node:fs'
+import type { FactoryConfig } from './config.ts'
+import { runJson, type Runner } from './exec.ts'
+
+export interface LinearProject {
+  id: string
+  name: string
+  url?: string
+  description?: string
+  /** Linear project status type: backlog | planned | started | paused | completed | canceled */
+  statusType: string
+  statusName?: string
+}
+
+export interface LinearIssue {
+  id: string
+  identifier: string
+  title: string
+  url: string
+  description?: string | null
+  stateName: string
+  stateType: string
+  estimate: number | null
+  labels: string[]
+  projectId: string | null
+  branchName?: string
+}
+
+export interface Relation {
+  type: string
+  relationship: string // blocks | blockedBy | related | ...
+  related: string // identifier
+}
+
+export type Fetcher = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ status: number; json(): Promise<unknown> }>
+
+interface RawIssue {
+  id: string
+  identifier: string
+  title: string
+  url: string
+  description?: string | null
+  state: { name: string; type: string }
+  estimate: number | null
+  labels: ({ name: string } | string)[]
+  project: { id: string } | null
+  branchName?: string
+}
+
+export function toIssue(r: RawIssue): LinearIssue {
+  return {
+    id: r.id,
+    identifier: r.identifier,
+    title: r.title,
+    url: r.url,
+    description: r.description ?? null,
+    stateName: r.state.name,
+    stateType: r.state.type,
+    estimate: r.estimate ?? null,
+    labels: (r.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
+    projectId: r.project?.id ?? null,
+    branchName: r.branchName
+  }
+}
+
+export class Linear {
+  readonly cfg: FactoryConfig
+  readonly run: Runner
+  readonly fetcher: Fetcher
+  constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher) {
+    this.cfg = cfg
+    this.run = run
+    this.fetcher = fetcher
+  }
+
+  private orca<T>(args: string[], input?: string): T {
+    const ws = this.cfg.linear.workspaceId ? ['--workspace', this.cfg.linear.workspaceId] : []
+    return runJson<T>(this.run, this.cfg.orca.bin, ['linear', ...args, ...ws, '--json'], input === undefined ? undefined : { input })
+  }
+
+  apiKey(): string | null {
+    const f = this.cfg.linear.apiKeyFile
+    if (process.env.LINEAR_API_KEY) return process.env.LINEAR_API_KEY
+    return existsSync(f) ? readFileSync(f, 'utf8').trim() || null : null
+  }
+
+  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    const key = this.apiKey()
+    if (!key) throw new Error(`Linear API key missing: save it to ${this.cfg.linear.apiKeyFile} (chmod 600) or set LINEAR_API_KEY`)
+    const res = await this.fetcher('https://api.linear.app/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: key },
+      body: JSON.stringify({ query, variables })
+    })
+    const body = (await res.json()) as { data?: T; errors?: { message: string }[] }
+    if (res.status !== 200 || body.errors?.length) {
+      throw new Error(`Linear GraphQL error (${res.status}): ${(body.errors ?? []).map((e) => e.message).join('; ')}`)
+    }
+    return body.data as T
+  }
+
+  /** All projects with their status. Uses GraphQL when a key exists, else the Orca CLI. */
+  async listProjects(): Promise<LinearProject[]> {
+    if (this.apiKey()) {
+      const d = await this.graphql<{ projects: { nodes: { id: string; name: string; url: string; description: string; status: { name: string; type: string } | null; state?: string }[] } }>(
+        `query { projects(first: 250) { nodes { id name url description status { name type } } } }`
+      )
+      return d.projects.nodes.map((p) => ({
+        id: p.id,
+        name: p.name,
+        url: p.url,
+        description: p.description,
+        statusType: p.status?.type ?? 'backlog',
+        statusName: p.status?.name
+      }))
+    }
+    const r = this.orca<{ projects: { id: string; name: string; url?: string; description?: string; state?: string; status?: { name?: string; type?: string } }[] }>(['project', 'list'])
+    return r.projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      url: p.url,
+      description: p.description,
+      statusType: p.status?.type ?? p.state ?? 'backlog',
+      statusName: p.status?.name
+    }))
+  }
+
+  async teamId(): Promise<string> {
+    const d = await this.graphql<{ teams: { nodes: { id: string; key: string }[] } }>(`query { teams { nodes { id key } } }`)
+    const t = d.teams.nodes.find((n) => n.key === this.cfg.linear.teamKey)
+    if (!t) throw new Error(`Linear team ${this.cfg.linear.teamKey} not found`)
+    return t.id
+  }
+
+  /** Create a project (GraphQL), optionally in the team's "started" status. */
+  async createProject(name: string, description: string, started = true): Promise<LinearProject> {
+    const teamId = await this.teamId()
+    let statusId: string | undefined
+    if (started) {
+      const s = await this.graphql<{ projectStatuses: { nodes: { id: string; type: string }[] } }>(`query { projectStatuses { nodes { id type } } }`)
+      statusId = s.projectStatuses.nodes.find((n) => n.type === 'started')?.id
+    }
+    const d = await this.graphql<{ projectCreate: { success: boolean; project: { id: string; name: string; url: string; status: { name: string; type: string } | null } } }>(
+      `mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { id name url status { name type } } } }`,
+      { input: { name, description, teamIds: [teamId], ...(statusId ? { statusId } : {}) } }
+    )
+    const p = d.projectCreate.project
+    return { id: p.id, name: p.name, url: p.url, description, statusType: p.status?.type ?? 'backlog', statusName: p.status?.name }
+  }
+
+  listProjectIssues(projectId: string): LinearIssue[] {
+    const out: LinearIssue[] = []
+    let cursor: string | undefined
+    do {
+      const r = this.orca<{ issues: RawIssue[]; meta: { hasMore?: boolean; nextCursor?: string } }>([
+        'list-issues',
+        '--project',
+        projectId,
+        '--limit',
+        '100',
+        ...(cursor ? ['--cursor', cursor] : [])
+      ])
+      out.push(...r.issues.map(toIssue))
+      cursor = r.meta.hasMore ? r.meta.nextCursor : undefined
+    } while (cursor)
+    return out
+  }
+
+  getIssue(identifier: string): LinearIssue {
+    return toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier]).issue)
+  }
+
+  relations(identifier: string): Relation[] {
+    const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'])
+    return r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
+  }
+
+  /** Identifiers that block `identifier`. */
+  blockedBy(identifier: string): string[] {
+    return this.relations(identifier)
+      .filter((r) => r.relationship === 'blockedBy')
+      .map((r) => r.related)
+      .sort()
+  }
+
+  createIssue(input: { title: string; body: string; project?: string; estimate?: number | null; labels?: string[]; parent?: string; state?: string }): LinearIssue {
+    const args = ['create', '--title', input.title, '--team', this.cfg.linear.teamKey, '--body-file', '-']
+    if (input.project) args.push('--project', input.project)
+    if (input.estimate != null) args.push('--estimate', String(input.estimate))
+    for (const l of input.labels ?? []) args.push('--label', l)
+    if (input.parent) args.push('--parent', input.parent)
+    if (input.state) args.push('--state', input.state)
+    return toIssue(this.orca<{ issue: RawIssue }>(args, input.body).issue)
+  }
+
+  addBlockedBy(identifier: string, blocker: string): void {
+    this.orca(['relation', 'add', identifier, '--related', blocker, '--type', 'blocked-by'])
+  }
+
+  setState(identifier: string, state: string): void {
+    this.orca(['status', 'set', identifier, '--to', state])
+  }
+
+  comment(identifier: string, body: string): void {
+    this.orca(['comment', 'add', identifier, '--body-file', '-'], body)
+  }
+
+  attach(identifier: string, url: string, title: string): void {
+    this.orca(['attach', identifier, '--url', url, '--title', title])
+  }
+}
