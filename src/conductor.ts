@@ -1,7 +1,7 @@
 // The conductor drives one ticket's agent through the pipeline, one stage per agent turn.
 // `decide` is pure; `conductTick` applies its actions; `conduct` loops until the ticket ends.
 import type { FactoryConfig, StageId } from './config.ts'
-import { contextTokensForCwd } from './context.ts'
+import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { startReady, syncSidebar, type Deps } from './factory.ts'
 import { contextActionBefore, firstStage, modelFor, nextStage, stageDef, stagePrompt } from './pipeline.ts'
@@ -21,6 +21,10 @@ export interface Observation {
   contextTokens: number | null
   /** The agent has been seen working since the current stage prompt was sent. */
   turnSeen: boolean
+  /** Background subagents/tasks still running: an ended turn is waiting on them, not on a person. */
+  backgroundPending?: boolean
+  /** How long the agent has been idle; brief idle blips (skill hand-offs) are not questions. */
+  doneForMs?: number
 }
 
 /**
@@ -48,8 +52,10 @@ export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig):
     const next = nextStage(rec.stage, cfg)
     return next ? enterStage(rec, next, obs.contextTokens, cfg) : [{ kind: 'finish' }]
   }
-  // Before the agent picks up a freshly sent prompt it still reports the previous turn as done.
-  const agent = !obs.turnSeen && obs.agent === 'done' ? 'working' : obs.agent
+  // Before the agent picks up a freshly sent prompt it still reports the previous turn as done;
+  // a turn that ended while background work runs is also still working.
+  const settled = (obs.doneForMs ?? Infinity) >= cfg.pipeline.questionGraceMs
+  const agent = obs.agent === 'done' && (!obs.turnSeen || obs.backgroundPending || !settled) ? 'working' : obs.agent
   const status = deriveRunningStatus(agent, rec.stageDoneThisTurn === true)
   return status === rec.status ? [] : [{ kind: 'status', status }]
 }
@@ -96,8 +102,11 @@ export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: nu
 export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions = {}): string | null {
   const sleep = opts.sleep ?? sleepMs
   const rec = d.store.getTicket(identifier)
-  if (!rec?.agentTerminal || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
+  if (!rec?.agentTerminal || !rec.worktreeSelector || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
   const term = rec.agentTerminal
+  // Still busy with the stage (or a prompt is pending): nothing was interrupted.
+  const live = d.orca.agentState(rec.worktreeSelector, term)
+  if (live && live.state !== 'done') return null
   waitFor(() => agentReady(d, term), opts.waitMs ?? 90_000, sleep)
   const text = stagePrompt(identifier, rec.stage)
   submitPrompt(d, term, text, sleep)
@@ -106,6 +115,7 @@ export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions
 
 export interface TickOptions {
   readTokens?: (cwd: string) => number | null
+  readBackground?: (cwd: string) => string[]
   sleep?: (ms: number) => void
   /** Upper bound for waiting on a relaunch (ms). */
   waitMs?: number
@@ -139,10 +149,13 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const agent = d.orca.agentState(rec.worktreeSelector, term)
   if (!agent && !rec.stage && !agentReady(d, term)) return { rec, actions: [], finished: false, turnSeen }
   const tokens = rec.worktreePath ? readTokens(rec.worktreePath) : null
+  const background = rec.worktreePath ? (opts.readBackground ?? backgroundTasksForCwd)(rec.worktreePath) : []
   const seen = turnSeen || agent?.state === 'working' || agent?.state === 'blocked' || agent?.state === 'waiting'
-  const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen }
+  const now = d.store.now()
+  const doneAt = agent?.state === 'done' ? (rec.agentDoneAt ?? now) : null
+  const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen, backgroundPending: background.length > 0, doneForMs: doneAt === null ? 0 : now - doneAt }
   const actions = decide(rec, obs, d.cfg)
-  rec = d.store.updateTicket(identifier, (t) => ({ ...t, agentState: obs.agent, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
+  rec = d.store.updateTicket(identifier, (t) => ({ ...t, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
   let finished = false
   for (const a of actions) {

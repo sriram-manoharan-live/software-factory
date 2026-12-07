@@ -3,7 +3,7 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { configPath, deepMerge, defaultConfig, loadConfig, validateConfig } from '../src/config.ts'
-import { claudeProjectDir, contextTokensForCwd, contextTokensFromTranscript, latestTranscript } from '../src/context.ts'
+import { backgroundTasksForCwd, claudeProjectDir, contextTokensForCwd, contextTokensFromTranscript, latestTranscript, pendingBackgroundTasks } from '../src/context.ts'
 import { buildGraph, compareIds, CycleError, findCycle, layoutGraph, readyTickets } from '../src/graph.ts'
 import { contextActionBefore, contextPct, firstStage, isComplex, modelFor, nextStage, STAGES, stageDef, stagePrompt } from '../src/pipeline.ts'
 import { deriveRunningStatus, sidebarName, STATUS_COLOR, STATUS_ICON, statusFromLinear } from '../src/status.ts'
@@ -157,4 +157,23 @@ test('context: transcript token accounting', () => {
   utimesSync(join(dir, 'tie.jsonl'), 3, 3)
   assert.equal(latestTranscript(dir), join(dir, 'new.jsonl'))
   assert.equal(contextTokensForCwd('/a b/c', home), 42)
+})
+
+test('context: pending background subagents and shell tasks', () => {
+  const row = (o: object) => JSON.stringify(o)
+  const launchedAgent = row({ type: 'user', toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } })
+  const launchedShell = row({ type: 'user', toolUseResult: { backgroundTaskId: 'b2' } })
+  const syncTool = row({ type: 'user', toolUseResult: { isAsync: false, agentId: 'a9' } })
+  const done = (id: string) => row({ type: 'user', message: { content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>` } })
+  const text = [launchedAgent, 'garbage', '', launchedShell, syncTool, row({ type: 'assistant', message: { content: '<task-id>b2</task-id>' } })].join('\n')
+  assert.deepEqual(pendingBackgroundTasks(text), ['a1', 'b2'], 'assistant echoes do not count as completion')
+  assert.deepEqual(pendingBackgroundTasks(text + '\n' + done('a1')), ['b2'])
+  assert.deepEqual(pendingBackgroundTasks([text, done('a1'), done('b2')].join('\n')), [])
+  assert.deepEqual(pendingBackgroundTasks(row({ type: 'user', message: {} })), [])
+  const home = tmp()
+  assert.deepEqual(backgroundTasksForCwd('/w', home), [])
+  const dir = claudeProjectDir('/w', home)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 's.jsonl'), launchedAgent)
+  assert.deepEqual(backgroundTasksForCwd('/w', home), ['a1'])
 })

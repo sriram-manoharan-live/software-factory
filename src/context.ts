@@ -50,3 +50,32 @@ export function contextTokensForCwd(cwd: string, claudeHome?: string): number | 
   const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
   return t ? contextTokensFromTranscript(readFileSync(t, 'utf8')) : null
 }
+
+/**
+ * Background work the session launched (async subagents, background shell tasks) whose
+ * completion notification has not arrived yet. A turn that ends while these run is waiting on
+ * them, not on a person.
+ */
+export function pendingBackgroundTasks(text: string): string[] {
+  const launched: string[] = []
+  const finished = new Set<string>()
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    let row: { type?: string; toolUseResult?: { isAsync?: boolean; agentId?: string; backgroundTaskId?: string }; message?: { content?: unknown } }
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const r = row.toolUseResult
+    const id = r?.isAsync ? r.agentId : r?.backgroundTaskId
+    if (id) launched.push(id)
+    if (row.type === 'user') for (const m of JSON.stringify(row.message?.content ?? '').matchAll(/<task-id>([^<]+)<\/task-id>/g)) finished.add(m[1])
+  }
+  return launched.filter((id) => !finished.has(id))
+}
+
+export function backgroundTasksForCwd(cwd: string, claudeHome?: string): string[] {
+  const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
+  return t ? pendingBackgroundTasks(readFileSync(t, 'utf8')) : []
+}

@@ -51,7 +51,8 @@ export interface FactoryConfig {
     /** Stages that always start from a cleared context (fresh eyes). */
     clearBefore: StageId[]
   }
-  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; maxParallel: number }
+  /** questionGraceMs: how long a turn must stay ended (without the stage reported) before it counts as a question. */
+  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; maxParallel: number; questionGraceMs: number }
   server: { host: string; port: number }
 }
 
@@ -89,7 +90,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, maxParallel: 4 },
+    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, maxParallel: 4, questionGraceMs: 20_000 },
     server: { host: '127.0.0.1', port: 4777 }
   }
 }

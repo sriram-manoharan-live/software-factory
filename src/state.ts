@@ -58,6 +58,8 @@ export interface TicketRecord {
   stageDoneThisTurn?: boolean
   prUrl?: string | null
   launch?: LaunchSpec
+  /** When the agent was first seen idle in its current idle spell (question debounce). */
+  agentDoneAt?: number | null
   /** Launch seq the agent pane last started (set by `sf agent`). */
   agentSeq?: number
   updatedAt: number

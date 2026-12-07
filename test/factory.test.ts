@@ -246,6 +246,9 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   assert.deepEqual(decide(base({ stage: 'implement', stages: { implement: { status: 'running' } } }), obs('blocked'), cfg), [{ kind: 'status', status: 'needs_input' }])
   assert.deepEqual(decide(base({ stage: 'implement' }), obs('done'), cfg), [{ kind: 'status', status: 'needs_input' }])
   assert.deepEqual(decide(base({ stage: 'implement', status: 'needs_input' }), obs('working'), cfg), [{ kind: 'status', status: 'running' }])
+  // a turn that ended while a background subagent runs is not a question
+  assert.deepEqual(decide(base({ stage: 'advisor' }), { agent: 'done', turnSeen: true, contextTokens: null, backgroundPending: true }, cfg), [])
+  assert.deepEqual(decide(base({ stage: 'advisor', status: 'needs_input' }), { agent: 'done', turnSeen: true, contextTokens: null, backgroundPending: true }, cfg), [{ kind: 'status', status: 'running' }])
   // before the prompt is picked up, a stale "done" is not a question
   assert.deepEqual(decide(base({ stage: 'implement' }), obs('done', false), cfg), [])
   // failure
@@ -292,7 +295,7 @@ test('conductor drives a ticket through every stage end to end', () => {
       agent.state = 'done'
     }
   }
-  const final = conduct(d, 'SRI-1', { log: (l) => log.push(l), sleep, readTokens: () => 1000 })
+  const final = conduct(d, 'SRI-1', { log: (l) => log.push(l), sleep, readTokens: () => 1000, readBackground: () => [] })
   assert.equal(final, 'done')
   const t = d.store.getTicket('SRI-1')!
   assert.equal(t.status, 'done')
@@ -429,7 +432,7 @@ test('conductor: unsent prompt gets a second Enter; relaunch waits are bounded',
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }))
   d.world.agents.push({ state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: rec.agentTerminal!, sessionId: 's' })
   let waits = 0
-  const r = conductTick(d, 'SRI-1', true, { readTokens: () => null, sleep: () => waits++, waitMs: 1000 })
+  const r = conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => waits++, waitMs: 1000 })
   assert.deepEqual(r.actions.map((a) => a.kind), ['relaunch', 'start-stage', 'prompt'])
   assert.ok(waits >= 3)
   assert.equal(d.store.getTicket('SRI-1')!.launch!.seq, 2)
@@ -450,4 +453,33 @@ test('conductor resumes a stage that was interrupted mid-flight', () => {
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: false, stages: { implement: { status: 'done' } } }))
   assert.equal(resumeInterrupted(d, 'SRI-1'), null)
   assert.equal(resumeInterrupted(d, 'SRI-404'), null)
+})
+
+test('question debounce: brief idle blips stay running, a settled idle turn goes red', () => {
+  let clock = 0
+  const d = makeDeps({ now: () => clock })
+  const w = d.world
+  w.projects.push({ id: 'p1', name: 'Demo App', url: 'u', description: 'd', state: 'started' })
+  w.addIssue('SRI-1', 'Scaffold', { project: { id: 'p1' } })
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'security_review', stages: { security_review: { status: 'running' } } }))
+  const agent: (typeof w.agents)[number] = { state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: rec.agentTerminal!, sessionId: 's' }
+  w.agents.push(agent)
+  const tick = () => conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  clock = 1_000
+  assert.deepEqual(tick().actions, [], 'first idle observation: within grace')
+  assert.equal(d.store.getTicket('SRI-1')!.agentDoneAt, 1_000)
+  clock = 15_000
+  assert.deepEqual(tick().actions, [])
+  clock = 21_000
+  assert.deepEqual(tick().actions, [{ kind: 'status', status: 'needs_input' }])
+  agent.state = 'working'
+  clock = 22_000
+  assert.deepEqual(tick().actions, [{ kind: 'status', status: 'running' }])
+  assert.equal(d.store.getTicket('SRI-1')!.agentDoneAt, null)
+
+  // a restarted conductor does not re-prompt an agent that is still busy
+  assert.equal(resumeInterrupted(d, 'SRI-1', { sleep: () => {} }), null)
+  assert.equal(w.sentTo(rec.agentTerminal!).length, 0)
 })
