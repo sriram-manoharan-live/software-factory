@@ -19,6 +19,18 @@ export interface OrcaAgent {
   kind?: string
 }
 
+interface UsageWindow {
+  usedPercent?: number
+  resetsAt?: number
+}
+
+export interface Usage {
+  sessionPct: number | null
+  sessionResetsAt: number | null
+  weeklyPct: number | null
+  weeklyResetsAt: number | null
+}
+
 interface PsRow {
   path: string
   worktreeId: string
@@ -52,21 +64,10 @@ export class Orca {
   }
 
   /** Create the ticket's workspace on its own branch. */
-  createWorktree(repoId: string, name: string, branch: string, linearIssue: string): OrcaWorktree {
-    const r = this.call<{ worktree: { id: string; path: string; branch: string | null; displayName?: string; repoId?: string } }>([
-      'worktree',
-      'create',
-      '--repo',
-      `id:${repoId}`,
-      '--name',
-      name,
-      '--branch',
-      branch,
-      '--linear-issue',
-      linearIssue,
-      '--no-parent'
-    ])
-    return r.worktree
+  createWorktree(repoId: string, name: string, branch: string, linearIssue: string | null): OrcaWorktree {
+    const args = ['worktree', 'create', '--repo', `id:${repoId}`, '--name', name, '--branch', branch, '--no-parent']
+    if (linearIssue) args.push('--linear-issue', linearIssue)
+    return this.call<{ worktree: OrcaWorktree }>(args).worktree
   }
 
   setWorkspace(selector: string, opts: { displayName?: string; status?: string; comment?: string }): void {
@@ -111,6 +112,28 @@ export class Orca {
     try {
       const r = this.call<{ terminal: { status?: string; connected?: boolean } }>(['terminal', 'show', '--terminal', handle])
       return r.terminal.status !== 'exited' && r.terminal.connected !== false
+    } catch {
+      return false
+    }
+  }
+
+  /** Claude usage Orca tracks for the signed-in account (session and weekly windows), or null. */
+  usage(): Usage | null {
+    try {
+      const r = this.call<{ rateLimits?: { claude?: { session?: UsageWindow | null; weekly?: UsageWindow | null } | null } }>(['account', 'list'])
+      const c = r.rateLimits?.claude
+      if (!c) return null
+      return { sessionPct: c.session?.usedPercent ?? null, sessionResetsAt: c.session?.resetsAt ?? null, weeklyPct: c.weekly?.usedPercent ?? null, weeklyResetsAt: c.weekly?.resetsAt ?? null }
+    } catch {
+      return null
+    }
+  }
+
+  /** Whether Codex is signed in on this host (accounts or the system default). */
+  codexSignedIn(): boolean {
+    try {
+      const r = this.call<{ codex?: { accounts?: unknown[]; systemDefault?: { hasAuth?: boolean } } }>(['account', 'list'])
+      return Boolean(r.codex?.accounts?.length || r.codex?.systemDefault?.hasAuth)
     } catch {
       return false
     }

@@ -43,6 +43,8 @@ export const STAGES: readonly { id: string; label: string }[] = [
   { id: 'simplify', label: 'Simplify' },
   { id: 'security_review', label: 'Security review' },
   { id: 'code_review', label: 'Code review' },
+  { id: 'adversarial_review', label: 'Adversarial review' },
+  { id: 'pr_comments', label: 'PR comments' },
   { id: 'sync_main', label: 'Sync main' },
   { id: 'push', label: 'Commit & push' },
   { id: 'qa', label: 'Manual QA' },

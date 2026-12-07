@@ -11,6 +11,8 @@ export const STAGE_IDS = [
   'simplify',
   'security_review',
   'code_review',
+  'adversarial_review',
+  'pr_comments',
   'sync_main',
   'push',
   'qa',
@@ -52,7 +54,32 @@ export interface FactoryConfig {
     clearBefore: StageId[]
   }
   /** questionGraceMs: how long a turn must stay ended (without the stage reported) before it counts as a question. */
-  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; maxParallel: number; questionGraceMs: number }
+  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; questionGraceMs: number }
+  supervisor: {
+    /** Most agents running at once across all projects (Action Center can override it live). */
+    maxAgents: number
+    tickMs: number
+    /** Start ready tickets automatically as slots free up. */
+    autoStart: boolean
+    /** Automatic retries of a failed stage before it is left for a person. */
+    maxRetries: number
+    /** A conductor that has not ticked for this long is restarted. */
+    conductorStaleMs: number
+    /** Gap between automatic starts, so agents do not all hit the API at once. */
+    minStartGapMs: number
+    /** Pause new stages/starts when Claude usage reaches these percentages (from Orca). */
+    sessionPausePct: number
+    weeklyPausePct: number
+    /** Pause after an agent hits a rate limit, when the reset time cannot be read. */
+    rateLimitCooldownMs: number
+  }
+  review: {
+    /** Adversarial reviewer: codex when signed in (auto), else a different Claude model than the author. */
+    adversary: 'auto' | 'codex' | 'claude'
+    adversaryModels: string[]
+    copilot: boolean
+    copilotWaitMs: number
+  }
   server: { host: string; port: number }
 }
 
@@ -77,6 +104,8 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       simplify: 'claude-sonnet-5-5',
       security_review: 'claude-opus-5-5',
       code_review: 'claude-opus-5-5',
+      adversarial_review: 'claude-sonnet-5-5',
+      pr_comments: 'claude-sonnet-5-5',
       sync_main: 'claude-sonnet-5-5',
       push: 'claude-haiku-5-5',
       qa: 'claude-sonnet-5-5',
@@ -90,7 +119,19 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, maxParallel: 4, questionGraceMs: 20_000 },
+    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, questionGraceMs: 20_000 },
+    supervisor: {
+      maxAgents: 3,
+      tickMs: 30_000,
+      autoStart: true,
+      maxRetries: 2,
+      conductorStaleMs: 15 * 60_000,
+      minStartGapMs: 60_000,
+      sessionPausePct: 85,
+      weeklyPausePct: 90,
+      rateLimitCooldownMs: 15 * 60_000
+    },
+    review: { adversary: 'auto', adversaryModels: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5'], copilot: true, copilotWaitMs: 10 * 60_000 },
     server: { host: '127.0.0.1', port: 4777 }
   }
 }
@@ -127,5 +168,7 @@ export function validateConfig(cfg: FactoryConfig): void {
     if (k !== 'default' && !(STAGE_IDS as readonly string[]).includes(k)) problems.push(`unknown stage in models: ${k}`)
   }
   if (cfg.agent.autoCompactPct < 10 || cfg.agent.autoCompactPct > 95) problems.push('agent.autoCompactPct must be 10..95')
+  if (!Number.isInteger(cfg.supervisor.maxAgents) || cfg.supervisor.maxAgents < 1) problems.push('supervisor.maxAgents must be a positive integer')
+  if (!['auto', 'codex', 'claude'].includes(cfg.review.adversary)) problems.push('review.adversary must be auto, codex or claude')
   if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)
 }

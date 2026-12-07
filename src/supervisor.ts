@@ -1,0 +1,280 @@
+// The supervisor watches every ticket and agent across projects. It caps concurrent agents,
+// throttles before Claude usage limits are hit, pauses after a rate limit, starts ready
+// tickets as slots free up, and repairs what it can: dead agents, stale conductors, failed
+// stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
+// <state>/supervisor.json for the Action Center and plugin.
+import { rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
+import { sleepMs } from './exec.ts'
+import { pathSelector, type Usage } from './orca.ts'
+import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
+import { stageDef, stagePrompt } from './pipeline.ts'
+import type { TicketRecord } from './state.ts'
+import type { TicketStatus } from './status.ts'
+
+export interface SupervisorEvent {
+  at: number
+  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'resumed' | 'paused' | 'unpaused' | 'error'
+  ticket?: string
+  project?: string
+  message: string
+}
+
+export interface AgentRow {
+  id: string
+  project: string
+  title: string
+  status: TicketStatus
+  stage: string | null
+  stageLabel: string | null
+  agentState: string | null
+  model: string | null
+  retries: number
+  contextTokens: number | null
+}
+
+export interface SupervisorStatus {
+  pid: number
+  startedAt: number
+  beat: number
+  maxAgents: number
+  active: number
+  queue: string[]
+  paused: boolean
+  pauseReason: string | null
+  pauseUntil: number | null
+  usage: Usage | null
+  agents: AgentRow[]
+  events: SupervisorEvent[]
+  lastStartAt: number | null
+}
+
+export interface SupervisorSettings {
+  maxAgents?: number
+  autoStart?: boolean
+}
+
+export function settings(d: Deps): Required<SupervisorSettings> {
+  const s = d.store.getDoc<SupervisorSettings>('supervisor-settings') ?? {}
+  return { maxAgents: s.maxAgents ?? d.cfg.supervisor.maxAgents, autoStart: s.autoStart ?? d.cfg.supervisor.autoStart }
+}
+
+export function setSettings(d: Deps, patch: SupervisorSettings): Required<SupervisorSettings> {
+  if (patch.maxAgents !== undefined && !(Number.isInteger(patch.maxAgents) && patch.maxAgents >= 1 && patch.maxAgents <= 32)) {
+    throw new Error('maxAgents must be an integer 1..32')
+  }
+  const cur = d.store.getDoc<SupervisorSettings>('supervisor-settings') ?? {}
+  d.store.putDoc('supervisor-settings', { ...cur, ...patch })
+  return settings(d)
+}
+
+export function activeTickets(d: Deps): TicketRecord[] {
+  return d.store.listTickets().filter((t) => ACTIVE.includes(t.status) && t.agentTerminal)
+}
+
+/** Why new work should wait right now, or null. Pure. */
+export function throttle(usage: Usage | null, cooldownUntil: number | null, now: number, cfg: Deps['cfg']): { reason: string; until: number | null } | null {
+  if (cooldownUntil !== null && cooldownUntil > now) return { reason: 'rate limit hit; cooling down', until: cooldownUntil }
+  if (usage?.weeklyPct != null && usage.weeklyPct >= cfg.supervisor.weeklyPausePct) return { reason: `weekly usage ${usage.weeklyPct}% ≥ ${cfg.supervisor.weeklyPausePct}%`, until: usage.weeklyResetsAt }
+  if (usage?.sessionPct != null && usage.sessionPct >= cfg.supervisor.sessionPausePct) return { reason: `session usage ${usage.sessionPct}% ≥ ${cfg.supervisor.sessionPausePct}%`, until: usage.sessionResetsAt }
+  return null
+}
+
+/** Whether conductors should hold off starting new stages (read by every conductor tick). */
+export function isPaused(d: Deps, now: number): boolean {
+  const s = d.store.getDoc<SupervisorStatus>('supervisor')
+  // A supervisor that stopped beating long ago no longer speaks for the current state.
+  if (!s?.paused || now - s.beat > 10 * d.cfg.supervisor.tickMs) return false
+  return s.pauseUntil === null || s.pauseUntil > now
+}
+
+/** The conductor process in its pane has ended (normal exit, crash, or shell prompt back). */
+export const CONDUCTOR_ENDED = /(conductor for \S+ exited|^sf: |[%$#]\s*$)/
+
+export interface TickOptions {
+  now?: () => number
+  readRateLimit?: (cwd: string) => RateLimitHit | null
+}
+
+export interface TickReport {
+  status: SupervisorStatus
+  events: SupervisorEvent[]
+}
+
+export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
+  const now = (opts.now ?? Date.now)()
+  const readRateLimit = opts.readRateLimit ?? rateLimitForCwd
+  const prev = d.store.getDoc<SupervisorStatus>('supervisor')
+  const conf = settings(d)
+  const events: SupervisorEvent[] = []
+  const ev = (e: Omit<SupervisorEvent, 'at'>) => events.push({ at: now, ...e })
+  let cooldownUntil = prev?.pauseReason?.startsWith('rate limit') ? prev.pauseUntil : null
+  const usage = d.orca.usage()
+
+  for (const t of activeTickets(d)) {
+    try {
+      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, ev)
+    } catch (e) {
+      ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
+    }
+  }
+
+  const hold = throttle(usage, cooldownUntil, now, d.cfg)
+  if (hold && !prev?.paused) ev({ kind: 'paused', message: hold.reason })
+  if (!hold && prev?.paused) ev({ kind: 'unpaused', message: 'usage back under limits' })
+
+  // Fill free slots, one start per tick and spaced out, so agents do not burst the API.
+  const queue = readyQueue(d)
+  let lastStartAt = prev?.lastStartAt ?? null
+  const active = activeTickets(d).length
+  const spaced = lastStartAt === null || now - lastStartAt >= d.cfg.supervisor.minStartGapMs
+  if (conf.autoStart && !hold && active < conf.maxAgents && queue.length && spaced) {
+    const next = queue.shift() as { id: string; project: string }
+    try {
+      startTicket(d, next.id)
+      lastStartAt = now
+      ev({ kind: 'started', ticket: next.id, project: next.project, message: `started ${next.id} (${active + 1}/${conf.maxAgents})` })
+    } catch (e) {
+      ev({ kind: 'error', ticket: next.id, project: next.project, message: (e as Error).message })
+    }
+  }
+
+  const status: SupervisorStatus = {
+    pid: process.pid,
+    startedAt: prev?.pid === process.pid ? prev.startedAt : now,
+    beat: now,
+    maxAgents: conf.maxAgents,
+    active: activeTickets(d).length,
+    queue: queue.map((q) => q.id),
+    paused: hold !== null,
+    pauseReason: hold?.reason ?? null,
+    pauseUntil: hold?.until ?? null,
+    usage,
+    agents: activeTickets(d).map(agentRow),
+    events: [...events, ...(prev?.events ?? [])].slice(0, 200),
+    lastStartAt
+  }
+  d.store.putDoc('supervisor', status)
+  return { status, events }
+}
+
+function agentRow(t: TicketRecord): AgentRow {
+  return {
+    id: t.identifier,
+    project: t.projectId,
+    title: t.title,
+    status: t.status,
+    stage: t.stage ?? null,
+    stageLabel: t.stage ? stageDef(t.stage).label : null,
+    agentState: t.agentState ?? null,
+    model: t.launch?.model ?? null,
+    retries: Object.values(t.retries ?? {}).reduce((a: number, b) => a + (b as number), 0),
+    contextTokens: t.contextTokens ?? null
+  }
+}
+
+/** Ready tickets across planned projects, oldest project first. */
+export function readyQueue(d: Deps): { id: string; project: string }[] {
+  const out: { id: string; project: string }[] = []
+  for (const p of d.store.listProjects().filter((x) => x.phase === 'planned')) {
+    try {
+      for (const id of projectView(d, p.id).ready) out.push({ id, project: p.id })
+    } catch {
+      // a project Linear cannot list right now is skipped this tick
+    }
+  }
+  return out
+}
+
+/** Fix one active ticket. Returns the (possibly extended) rate-limit cooldown. */
+function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | null, readRateLimit: (cwd: string) => RateLimitHit | null, ev: (e: Omit<SupervisorEvent, 'at'>) => void): number | null {
+  const id = t.identifier
+  const base = { ticket: id, project: t.projectId }
+  // 1. Agent pane gone: start again (continues the conversation, keeps the stage).
+  if (!d.orca.terminalAlive(t.agentTerminal as string)) {
+    startTicket(d, id, { force: true })
+    ev({ kind: 'restarted-agent', ...base, message: `${id}: agent pane was gone; restarted (conversation continues)` })
+    return cooldownUntil
+  }
+  // 2. Conductor stalled or ended: run it again.
+  const stale = now - (t.conductorBeat ?? now) > d.cfg.supervisor.conductorStaleMs
+  const ended = !t.conductorTerminal || !d.orca.terminalAlive(t.conductorTerminal) || CONDUCTOR_ENDED.test(lastLine(d.orca.screen(t.conductorTerminal)))
+  if (stale || ended) {
+    restartConductor(d, t)
+    ev({ kind: 'restarted-conductor', ...base, message: `${id}: conductor ${stale ? 'stalled' : 'had exited'}; restarted` })
+  }
+  // 3. Rate limit: pause everything until it resets, then nudge the agent to carry on.
+  const hit = t.worktreePath ? readRateLimit(t.worktreePath) : null
+  if (hit) {
+    const until = resetTimeFrom(hit.text, now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
+    if (until > now) {
+      if (cooldownUntil === null || until > cooldownUntil) ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
+      return Math.max(cooldownUntil ?? 0, until)
+    }
+    if (t.stage) {
+      d.orca.send(t.agentTerminal as string, stagePrompt(id, t.stage))
+      ev({ kind: 'resumed', ...base, message: `${id}: rate limit lifted; resumed ${stageDef(t.stage).label}` })
+    }
+    return cooldownUntil
+  }
+  // 4. Failed stage: retry with the failure note, up to maxRetries.
+  const run = t.stage ? t.stages[t.stage] : undefined
+  if (t.stage && run?.status === 'failed') {
+    const used = t.retries?.[t.stage] ?? 0
+    if (used < d.cfg.supervisor.maxRetries) {
+      const stage = t.stage
+      const rec = d.store.updateTicket(id, (r) => ({
+        ...r,
+        status: 'running',
+        stageDoneThisTurn: false,
+        retries: { ...r.retries, [stage]: used + 1 },
+        stages: { ...r.stages, [stage]: { ...run, status: 'running' } }
+      }))
+      d.orca.send(t.agentTerminal as string, `${stagePrompt(id, stage)} (retry ${used + 1}/${d.cfg.supervisor.maxRetries}; it failed with: ${run.note ?? 'no note'}. Diagnose the cause, fix it, then report the stage.)`)
+      syncSidebar(d, rec)
+      ev({ kind: 'retry', ...base, message: `${id}: retrying ${stageDef(stage).label} (${used + 1}/${d.cfg.supervisor.maxRetries})` })
+    } else if (used === d.cfg.supervisor.maxRetries) {
+      d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [t.stage as string]: used + 1 } }))
+      ev({ kind: 'gave-up', ...base, message: `${id}: ${stageDef(t.stage).label} still failing after ${used} retries; needs a person` })
+    }
+  }
+  return cooldownUntil
+}
+
+const lastLine = (screen: string): string =>
+  screen
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter(Boolean)
+    .pop() ?? ''
+
+function restartConductor(d: Deps, t: TicketRecord): void {
+  const cmd = `${sfCommand(d)} conduct ${t.identifier}`
+  if (t.conductorTerminal && d.orca.terminalAlive(t.conductorTerminal)) d.orca.send(t.conductorTerminal, cmd)
+  else {
+    const handle = d.orca.splitTerminal(t.agentTerminal as string, cmd)
+    d.store.updateTicket(t.identifier, (r) => ({ ...r, conductorTerminal: handle }))
+  }
+  d.store.updateTicket(t.identifier, (r) => ({ ...r, conductorBeat: d.store.now() }))
+}
+
+export interface SuperviseOptions extends TickOptions {
+  log: (line: string) => void
+  sleep?: (ms: number) => void
+  maxTicks?: number
+}
+
+export function supervise(d: Deps, opts: SuperviseOptions): void {
+  const sleep = opts.sleep ?? sleepMs
+  for (let i = 0; opts.maxTicks === undefined || i < opts.maxTicks; i++) {
+    const r = superviseTick(d, opts)
+    for (const e of r.events) opts.log(`${e.kind.padEnd(19)} ${e.message}`)
+    if (i === 0 || r.events.length) opts.log(`agents ${r.status.active}/${r.status.maxAgents} · queue ${r.status.queue.length}${r.status.paused ? ` · PAUSED: ${r.status.pauseReason}` : ''}`)
+    sleep(d.cfg.supervisor.tickMs)
+  }
+}
+
+/** Open the supervisor in its own Orca terminal in the factory workspace. */
+export function startSupervisorPane(d: Deps): string {
+  return d.orca.createTerminal(pathSelector(d.factoryRoot), 'Factory supervisor', `${sfCommand(d)} supervise`, false)
+}
+

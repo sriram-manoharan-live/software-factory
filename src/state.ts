@@ -58,6 +58,12 @@ export interface TicketRecord {
   stageDoneThisTurn?: boolean
   prUrl?: string | null
   launch?: LaunchSpec
+  /** Last time the conductor ticked (the supervisor restarts stale conductors). */
+  conductorBeat?: number
+  /** Process id of the conductor driving this ticket (only one may run). */
+  conductorPid?: number
+  /** Automatic retries used per stage. */
+  retries?: Partial<Record<StageId, number>>
   /** When the agent was first seen idle in its current idle spell (question debounce). */
   agentDoneAt?: number | null
   /** Launch seq the agent pane last started (set by `sf agent`). */
@@ -118,6 +124,16 @@ export class Store {
     } finally {
       rmdirSync(lock)
     }
+  }
+
+  /** A named JSON document in the state root (supervisor status and settings). */
+  getDoc<T>(name: 'supervisor' | 'supervisor-settings'): T | null {
+    return this.read<T>(join(this.root, `${name}.json`))
+  }
+
+  putDoc(name: 'supervisor' | 'supervisor-settings', value: unknown): void {
+    const path = join(this.root, `${name}.json`)
+    this.withLock(path, () => this.write(path, value))
   }
 
   getProject(id: string): ProjectRecord | null {

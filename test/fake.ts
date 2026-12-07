@@ -44,10 +44,13 @@ export class World {
   agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null }[] = []
   onSend: ((handle: string, text: string) => void) | null = null
   ghRepos = new Set<string>()
+  account: Record<string, unknown> = { codex: { accounts: [], systemDefault: { hasAuth: false } }, rateLimits: { claude: { session: { usedPercent: 10, resetsAt: 9_000_000 }, weekly: { usedPercent: 5, resetsAt: 99_000_000 } } } }
   gitRemotes: Record<string, string> = {}
   calls: Call[] = []
   fail: ((c: Call) => RunResult | null) | null = null
   pageSize = 100
+  /** Where fake worktrees live; tests that write into worktrees point this at a temp dir. */
+  wtRoot = '/wt'
   seq = 0
 
   addIssue(identifier: string, title: string, opts: Partial<FakeIssue> = {}): FakeIssue {
@@ -112,7 +115,7 @@ export class World {
       }
       case 'worktree create': {
         const name = this.flag(rest, 'name') as string
-        const path = `/wt/${name}`
+        const path = `${this.wtRoot}/${name}`
         const wt = { id: `${this.flag(rest, 'repo')}::${path}`, path, branch: this.flag(rest, 'branch') as string, displayName: name, linear: this.flag(rest, 'linear-issue') }
         this.worktrees[path] = wt
         return this.ok({ worktree: wt })
@@ -177,6 +180,8 @@ export class World {
         }))
         return this.ok({ worktrees: rows })
       }
+      case 'account list':
+        return this.ok(this.account)
       case 'agent list': {
         const sel = (this.flag(rest, 'worktree') as string).replace(/^path:/, '')
         return this.ok({ agents: this.agents.filter((x) => x.worktreeId.endsWith(`::${sel}`) || x.worktreeId === sel) })

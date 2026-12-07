@@ -21,7 +21,7 @@ export interface Deps {
   factoryRoot: string
 }
 
-const ACTIVE: TicketStatus[] = ['running', 'needs_input', 'failed']
+export const ACTIVE: TicketStatus[] = ['running', 'needs_input', 'failed']
 
 export const sfCommand = (d: Deps): string => `node --no-warnings=ExperimentalWarning ${shq(join(d.factoryRoot, 'bin', 'sf.ts'))}`
 
@@ -103,6 +103,9 @@ export interface TicketView {
   contextPct: number | null
   hasTerminal: boolean
   hasWorkspace: boolean
+  agentState: string | null
+  model: string | null
+  retries: number
   prUrl: string | null
 }
 
@@ -162,6 +165,9 @@ export function projectView(d: Deps, projectId: string): ProjectView {
       contextPct: contextPct(rec?.contextTokens ?? null, d.cfg),
       hasTerminal: Boolean(rec?.agentTerminal),
       hasWorkspace: Boolean(rec?.worktreeSelector) && rec?.status !== 'closed',
+      agentState: rec?.agentState ?? null,
+      model: rec?.launch?.model ?? null,
+      retries: Object.values(rec?.retries ?? {}).reduce((a: number, b) => a + (b as number), 0),
       prUrl: rec?.prUrl ?? null
     }
   })
@@ -302,11 +308,16 @@ export function syncSidebar(d: Deps, rec: TicketRecord): void {
   })
 }
 
-/** Start every ready ticket of a project, up to pipeline.maxParallel running at once. */
+/** The live agent cap: the Action Center's override, else supervisor.maxAgents. */
+export function maxAgents(d: Deps): number {
+  return d.store.getDoc<{ maxAgents?: number }>('supervisor-settings')?.maxAgents ?? d.cfg.supervisor.maxAgents
+}
+
+/** Start every ready ticket of a project while agents (across all projects) stay under the cap. */
 export function startReady(d: Deps, projectId: string): string[] {
   const view = projectView(d, projectId)
-  const running = view.counts.running + view.counts.needs_input
-  const slots = Math.max(0, d.cfg.pipeline.maxParallel - running)
+  const running = d.store.listTickets().filter((t) => ACTIVE.includes(t.status) && t.agentTerminal).length
+  const slots = Math.max(0, maxAgents(d) - running)
   const started: string[] = []
   for (const id of view.ready.slice(0, slots)) {
     startTicket(d, id)

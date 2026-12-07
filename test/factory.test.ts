@@ -201,8 +201,9 @@ test('sidebar sync: review column, closed and unbound tickets are skipped', () =
   assert.equal(d.world.calls.length, calls)
 })
 
-test('startReady respects maxParallel', () => {
-  const d = seeded({ pipeline: { autoMerge: true, autoStartReady: false, pollMs: 0, maxParallel: 1 } })
+test('startReady respects the live agent cap across projects', () => {
+  const d = seeded()
+  d.store.putDoc('supervisor-settings', { maxAgents: 1 })
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   d.world.issues['SRI-1'].state = { name: 'Done', type: 'completed' }
   assert.deepEqual(startReady(d, 'p1'), ['SRI-2'])
@@ -319,7 +320,7 @@ test('conductor drives a ticket through every stage end to end', () => {
 })
 
 test('conductor stops on closed terminals, missing tickets, tick limits; autoStartReady starts dependents', () => {
-  const d = seeded({ pipeline: { autoMerge: false, autoStartReady: true, pollMs: 0, maxParallel: 4 } })
+  const d = seeded({ pipeline: { autoMerge: false, autoStartReady: true, pollMs: 0, questionGraceMs: 20_000 } })
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   assert.equal(conduct(d, 'SRI-404', { log: () => {} }), 'closed')
   assert.throws(() => conductTick(d, 'SRI-404', false), /no agent terminal/)

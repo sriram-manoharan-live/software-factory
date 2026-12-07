@@ -1,6 +1,6 @@
 ---
 name: sf-stage
-description: Software Factory ticket pipeline stage. Use when invoked as `/sf-stage <TICKET> <stage>` — the factory's conductor sends this into the ticket's Orca terminal for each stage (plan, implement, commit_push, advisor, simplify, security_review, code_review, sync_main, push, qa, merge). Runs exactly that stage, reports it with `sf stage`, then ends the turn.
+description: Software Factory ticket pipeline stage. Use when invoked as `/sf-stage <TICKET> <stage>` — the factory's conductor sends this into the ticket's Orca terminal for each stage (plan, implement, commit_push, advisor, simplify, security_review, code_review, adversarial_review, pr_comments, sync_main, push, qa, merge). Runs exactly that stage, reports it with `sf stage`, then ends the turn.
 ---
 
 # Run one pipeline stage for one ticket
@@ -44,6 +44,20 @@ declined and why in the stage note.
 
 **code_review** — Run `/code-review` on the branch diff. Fix confirmed findings; re-run tests.
 
+**adversarial_review** — Run `sf adversary <TICKET>` (it can take several minutes: give the
+command a 15-minute timeout). A different model than the one that wrote the code reviews the
+diff — Codex when it is signed in, otherwise another Claude model — and its findings are saved
+to `.sf/review/<TICKET>.md` and posted on the PR. Treat every high/medium finding as real until you
+have checked it: fix the real ones with tests, and for each one you reject, say why in a PR comment
+(`gh pr comment`). Commit and push. Re-run `sf adversary <TICKET>` once if you changed behaviour.
+
+**pr_comments** — Run `sf pr-copilot <TICKET>` (asks Copilot to review and waits up to 10 minutes;
+give it a 15-minute timeout). Then `sf pr-threads <TICKET>` lists every unresolved review thread
+(Copilot's and people's). For each: fix it, or decide it is not applicable; reply with what you did
+and resolve it with `sf pr-resolve <TICKET> <threadId> --reply "<what changed / why not>"`. Run the
+tests, commit, push. The stage cannot be reported done while any thread is unresolved — re-run
+`sf pr-threads` after pushing, since new comments can arrive.
+
 **sync_main** — `git fetch origin && git merge origin/main`. Resolve conflicts preserving both
 sides' intent, re-run the full test suite.
 
@@ -52,7 +66,8 @@ sides' intent, re-run the full test suite.
 **qa** — Run `/sf-manual-qa <TICKET>`. It executes real test cases and posts results to the
 Linear ticket. Report done only when every case passes.
 
-**merge** — Mark the PR ready (`gh pr ready`), wait for checks if any
+**merge** — Confirm `sf pr-threads <TICKET>` shows none (the stage cannot pass otherwise). Mark the
+PR ready (`gh pr ready`), wait for checks if any
 (`gh pr checks --watch`), merge it (`gh pr merge --squash --delete-branch`), then post one
 completion comment on the ticket with the PR link and a 2-4 sentence summary
 (`orca linear comment add <TICKET> --body-file -`). Report done. The conductor moves the ticket

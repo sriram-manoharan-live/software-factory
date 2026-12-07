@@ -3,7 +3,7 @@ const STATUS = {
   blocked: 'Blocked', ready: 'Ready', running: 'Running', needs_input: 'Needs input', failed: 'Failed', done: 'Done', closed: 'Closed'
 }
 const SVG = 'http://www.w3.org/2000/svg'
-const state = { projects: [], current: null, view: null, selected: null, pipeline: null }
+const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null }
 
 const $ = (s) => document.querySelector(s)
 function el(tag, attrs = {}, ...kids) {
@@ -57,7 +57,7 @@ async function openProject(id) {
 async function refresh() {
   if (!state.current) return
   try {
-    state.view = await call('GET', `/api/projects/${encodeURIComponent(state.current)}`)
+    ;[state.view, state.sup] = await Promise.all([call('GET', `/api/projects/${encodeURIComponent(state.current)}`), call('GET', '/api/supervisor').catch(() => null)])
     renderProject()
     if (state.selected) renderDrawer(state.selected)
   } catch (e) {
@@ -80,7 +80,48 @@ function renderProject() {
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
   const stats = el('div', { class: 'stats' }, ...Object.entries(STATUS).filter(([k]) => k !== 'closed').map(([k, label]) =>
     el('div', { class: 'stat' }, el('span', { class: 'dot', style: `--c:${cssVar(k)}` }, label), el('b', {}, (v.counts[k] || 0) + (k === 'done' ? v.counts.closed || 0 : 0)))))
-  $('#main').replaceChildren(head, stats, renderGraph(v))
+  $('#main').replaceChildren(head, renderSupervisor(p.id), stats, renderGraph(v))
+}
+
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+function meter(label, pct, limit) {
+  if (pct === null || pct === undefined) return el('div', { class: 'muted' }, `${label}: unknown`)
+  return el('div', {}, `${label} ${pct}%`, el('span', { class: 'muted' }, ` (pause at ${limit}%)`),
+    el('div', { class: `meter${pct >= limit ? ' hot' : pct >= limit - 15 ? ' warn' : ''}` }, el('i', { style: `width:${Math.min(100, pct)}%` })))
+}
+
+function renderSupervisor(projectId) {
+  const sup = state.sup
+  if (!sup) return el('section', { class: 'sup muted' }, 'Supervisor status unavailable')
+  const s = sup.status
+  const pill = !sup.running ? ['stopped', 'var(--s-blocked)'] : s.paused ? ['paused', 'var(--s-needs_input)'] : ['running', 'var(--s-done)']
+  const max = el('input', { type: 'number', min: 1, max: 32, value: sup.settings.maxAgents, 'aria-label': 'Max agents', class: 'num' })
+  const auto = el('input', { type: 'checkbox', checked: sup.settings.autoStart, 'aria-label': 'Auto-start ready tickets' })
+  const save = async () => {
+    try { await call('POST', '/api/supervisor/config', { maxAgents: Number(max.value), autoStart: auto.checked }); toast('Supervisor settings saved') } catch (e) { toast(e.message) }
+    refresh()
+  }
+  const agents = (s?.agents ?? []).filter((a) => a.project === projectId)
+  const events = (s?.events ?? []).filter((e) => !e.project || e.project === projectId).slice(0, 8)
+  return el('section', { class: 'sup' },
+    el('div', { class: 'sup-head' },
+      el('div', {}, el('b', {}, 'Supervisor '), el('span', { class: 'dot', style: `--c:${pill[1]}` }, pill[0]),
+        s ? el('span', { class: 'muted' }, ` · last check ${fmtTime(s.beat)} · agents ${s.active}/${s.maxAgents} · queue ${s.queue.length}`) : el('span', { class: 'muted' }, ' · never run')),
+      el('div', { class: 'row', style: 'margin:0;align-items:center' },
+        el('label', {}, 'Max agents ', max), el('label', {}, auto, ' auto-start'),
+        el('button', { class: 'btn', on: { click: save } }, 'Save'),
+        sup.running ? null : el('button', { class: 'btn primary', on: { click: async () => { await call('POST', '/api/supervisor/start', {}); toast('Supervisor started in Orca'); setTimeout(refresh, 3000) } } }, '▶ Start supervisor'))),
+    s?.paused ? el('div', { class: 'callout' }, `Paused: ${s.pauseReason}${s.pauseUntil ? ` until ${fmtTime(s.pauseUntil)}` : ''}. Running stages finish; new stages and starts wait.`) : null,
+    el('div', { class: 'sup-grid' },
+      el('div', {}, meter('Session usage', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Weekly usage', s?.usage?.weeklyPct, sup.limits.weeklyPausePct)),
+      el('div', {}, el('div', { class: 'muted' }, `Agents in this project (${agents.length})`),
+        agents.length ? el('table', { class: 'agents' }, el('tbody', {}, ...agents.map((a) => el('tr', {},
+          el('td', {}, el('span', { class: 'dot', style: `--c:${cssVar(a.status)}` }, a.id)),
+          el('td', {}, a.stageLabel ?? '-'), el('td', { class: 'muted' }, a.agentState ?? '-'),
+          el('td', { class: 'muted' }, (a.model ?? '-').replace('claude-', '')), el('td', { class: 'muted' }, a.retries ? `${a.retries} retries` : ''))))) : el('div', { class: 'muted' }, 'none running')),
+      el('div', {}, el('div', { class: 'muted' }, 'Recent supervisor events'),
+        events.length ? el('ul', { class: 'events' }, ...events.map((e) => el('li', {}, el('span', { class: 'muted' }, `${fmtTime(e.at)} `), el('b', {}, e.kind), ` ${e.message}`))) : el('div', { class: 'muted' }, 'nothing yet'))))
 }
 
 function renderGraph(v) {
@@ -144,6 +185,7 @@ function renderDrawer(id) {
     el('h3', {}, t.id), el('div', {}, t.title),
     el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'Linear'), t.prUrl ? ' · ' : '', t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : '', ` · ${t.linearState}`),
     el('div', { class: 'muted', style: 'margin-top:8px' }, `Blocked by: ${t.blockedBy.join(', ') || 'nothing'} · Blocks: ${t.blocks.join(', ') || 'nothing'}`),
+    t.hasTerminal ? el('div', { class: 'muted', style: 'margin-top:4px' }, `Agent: ${t.agentState ?? 'starting'} · ${(t.model ?? '?').replace('claude-', '')}${t.retries ? ` · ${t.retries} automatic retries` : ''}`) : null,
     pct === null ? null : el('div', { style: 'margin-top:10px' }, `Context ${pct}%${pct >= 60 ? ' — compaction due at next stage' : ''}`, el('div', { class: `meter${pct >= 80 ? ' hot' : pct >= 60 ? ' warn' : ''}` }, el('i', { style: `width:${pct}%` }))),
     el('ol', { class: 'stages' }, ...t.stages.map((s) => {
       const model = state.pipeline?.stages.find((x) => x.id === s.id)?.model

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { STAGE_IDS } from './config.ts'
 import { actOnTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
 import { modelFor, STAGES } from './pipeline.ts'
+import { setSettings, settings, startSupervisorPane, type SupervisorStatus } from './supervisor.ts'
 
 const STATIC: Record<string, string> = {
   '/': 'index.html',
@@ -56,6 +57,23 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
   if (method === 'GET' && res === 'projects' && id && !verb) return { status: 200, body: cache.get(id, () => projectView(d, id)) }
   if (method === 'GET' && res === 'pipeline') {
     return { status: 200, body: { stages: STAGES.map((s) => ({ ...s, model: modelFor(s.id, {}, d.cfg) })), complexModel: d.cfg.complexModel, context: d.cfg.context, autoCompactPct: d.cfg.agent.autoCompactPct } }
+  }
+  if (res === 'supervisor') {
+    if (method === 'GET' && !id) {
+      const status = d.store.getDoc<SupervisorStatus>('supervisor')
+      const fresh = status !== null && d.store.now() - status.beat < 3 * d.cfg.supervisor.tickMs
+      return { status: 200, body: { running: fresh, status, settings: settings(d), limits: { sessionPausePct: d.cfg.supervisor.sessionPausePct, weeklyPausePct: d.cfg.supervisor.weeklyPausePct } } }
+    }
+    if (method === 'POST' && id === 'start') return { status: 200, body: { terminal: startSupervisorPane(d) } }
+    if (method === 'POST' && id === 'config') {
+      return {
+        status: 200,
+        body: setSettings(d, {
+          ...(body.maxAgents !== undefined ? { maxAgents: Number(body.maxAgents) } : {}),
+          ...(typeof body.autoStart === 'boolean' ? { autoStart: body.autoStart } : {})
+        })
+      }
+    }
   }
   if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {
     cache.clear()

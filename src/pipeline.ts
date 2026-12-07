@@ -17,6 +17,8 @@ export const STAGES: readonly StageDef[] = [
   { id: 'simplify', label: 'Simplify', goal: 'Run /simplify and apply the cleanups' },
   { id: 'security_review', label: 'Security review', goal: 'Run /security-review and fix findings' },
   { id: 'code_review', label: 'Code review', goal: 'Run /code-review and fix findings' },
+  { id: 'adversarial_review', label: 'Adversarial review', goal: 'A different model reviews the change; fix what it finds' },
+  { id: 'pr_comments', label: 'PR comments', goal: 'Get a Copilot review; fix and resolve every PR comment' },
   { id: 'sync_main', label: 'Sync main', goal: 'Merge latest main into the branch and resolve conflicts' },
   { id: 'push', label: 'Commit & push', goal: 'Commit and push the reviewed branch' },
   { id: 'qa', label: 'Manual QA', goal: 'Run the manual QA skill and post results to Linear' },

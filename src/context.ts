@@ -79,3 +79,48 @@ export function backgroundTasksForCwd(cwd: string, claudeHome?: string): string[
   const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
   return t ? pendingBackgroundTasks(readFileSync(t, 'utf8')) : []
 }
+
+export interface RateLimitHit {
+  at: number // when the error was recorded (ms)
+  text: string
+}
+
+/**
+ * The session's latest assistant turn, if it is an API rate-limit error (HTTP 429 / "You've hit
+ * your limit"). Only the latest turn counts: an agent that recovered is not limited.
+ */
+export function rateLimitFromTranscript(text: string): RateLimitHit | null {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let row: { type?: string; isApiErrorMessage?: boolean; error?: string; apiErrorStatus?: number; timestamp?: string; message?: { content?: { text?: string }[] } }
+    try {
+      row = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    if (row.type !== 'assistant') continue
+    if (!row.isApiErrorMessage || (row.error !== 'rate_limit' && row.apiErrorStatus !== 429)) return null
+    return { at: Date.parse(row.timestamp ?? '') || 0, text: row.message?.content?.[0]?.text ?? 'rate limited' }
+  }
+  return null
+}
+
+export function rateLimitForCwd(cwd: string, claudeHome?: string): RateLimitHit | null {
+  const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
+  return t ? rateLimitFromTranscript(readFileSync(t, 'utf8')) : null
+}
+
+/**
+ * When a "resets 12:20am" style limit lifts, as the next such wall-clock time after `now`
+ * (local time), or null if the text has no time.
+ */
+export function resetTimeFrom(text: string, now: number): number | null {
+  const m = /resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i.exec(text)
+  if (!m) return null
+  let h = Number(m[1]) % 12
+  if (m[3].toLowerCase() === 'pm') h += 12
+  const d = new Date(now)
+  d.setHours(h, Number(m[2] ?? 0), 0, 0)
+  if (d.getTime() <= now) d.setDate(d.getDate() + 1)
+  return d.getTime()
+}

@@ -4,6 +4,7 @@ import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { startReady, syncSidebar, type Deps } from './factory.ts'
+import { isPaused } from './supervisor.ts'
 import { contextActionBefore, firstStage, modelFor, nextStage, stageDef, stagePrompt } from './pipeline.ts'
 import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
@@ -154,8 +155,12 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const now = d.store.now()
   const doneAt = agent?.state === 'done' ? (rec.agentDoneAt ?? now) : null
   const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen, backgroundPending: background.length > 0, doneForMs: doneAt === null ? 0 : now - doneAt }
-  const actions = decide(rec, obs, d.cfg)
-  rec = d.store.updateTicket(identifier, (t) => ({ ...t, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
+  let actions = decide(rec, obs, d.cfg)
+  // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
+  // of API calls); finishing the pipeline and status changes still go through.
+  const held = actions.some((a) => a.kind === 'start-stage') && isPaused(d, now)
+  if (held) actions = []
+  rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
   let finished = false
   for (const a of actions) {
@@ -196,11 +201,30 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
 export interface ConductOptions extends TickOptions {
   log: (line: string) => void
   maxTicks?: number
+  /** Whether a process id is alive (single-conductor guard). */
+  pidAlive?: (pid: number) => boolean
+  pid?: number
+}
+
+export const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Loop until the pipeline finishes or the agent terminal goes away. Returns the final status. */
 export function conduct(d: Deps, identifier: string, opts: ConductOptions): TicketStatus {
   const sleep = opts.sleep ?? sleepMs
+  const me = opts.pid ?? process.pid
+  const other = d.store.getTicket(identifier)?.conductorPid
+  if (other && other !== me && (opts.pidAlive ?? pidAlive)(other)) {
+    opts.log(`${identifier}: another conductor (pid ${other}) is already running; exiting`)
+    return (d.store.getTicket(identifier) as TicketRecord).status
+  }
+  if (d.store.getTicket(identifier)) d.store.updateTicket(identifier, (t) => ({ ...t, conductorPid: me }))
   let turnSeen = false
   for (let i = 0; opts.maxTicks === undefined || i < opts.maxTicks; i++) {
     const rec = d.store.getTicket(identifier)

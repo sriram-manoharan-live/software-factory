@@ -43,7 +43,7 @@ test('config: defaults, deep merge, file loading and validation', () => {
 
 test('pipeline: order, next stage, models, context policy', () => {
   assert.equal(firstStage(), 'plan')
-  assert.equal(STAGES.length, 11)
+  assert.equal(STAGES.length, 13)
   assert.equal(stageDef('qa').label, 'Manual QA')
   assert.throws(() => stageDef('nope'), /unknown stage/)
   assert.equal(nextStage('plan', cfg), 'implement')

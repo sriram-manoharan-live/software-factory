@@ -3,6 +3,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join } from 'node:path'
 import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
 import { agentLoop, type Interactive } from './agent.ts'
+import { comboSummary, launchComboAgent, manifestPath, postComboReport, prepareCombo, type ComboManifest, type ComboReport } from './combo.ts'
+import { copilotGate, resolveThread, runAdversary, ticketThreads } from './review.ts'
+import { setSettings, settings, startSupervisorPane, supervise, type SupervisorStatus } from './supervisor.ts'
+import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { actOnTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
@@ -64,6 +68,21 @@ Tickets
   sf status [<ID>]                  Ticket status
   sf model <stage> [--ticket <ID>]  Model the pipeline uses for a stage
 
+Supervisor
+  sf supervise                      Run the supervisor loop (in its Orca pane)
+  sf supervisor start|status        Open it in Orca / show agents, limits, events
+  sf supervisor set [--max-agents <n>] [--auto-start on|off]
+
+Reviews
+  sf adversary <ID>                 Review by a different model (Codex or another Claude); posted on the PR
+  sf pr-copilot <ID>                Request Copilot's review and wait for it
+  sf pr-threads <ID> [--json]       Unresolved PR review threads
+  sf pr-resolve <ID> <threadId> [--reply <text>]
+
+Combo testing
+  sf combo <projectId> [IDs...] [--no-agent]    Merge features onto main in a new workspace, test together
+  sf combo-report <manifest.json> <report.json> Post the combined test summary to each ticket
+
 Action Center
   sf serve [--port <n>]             Web app on http://127.0.0.1:4777
 `
@@ -85,6 +104,7 @@ export interface CliHooks {
   listen: (d: Deps, port: number) => void
   /** Run the agent attached to this terminal (bin/sf.ts inherits stdio; tests record the call). */
   spawn: Interactive
+  sleep?: (ms: number) => void
 }
 
 export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): Promise<number> {
@@ -216,6 +236,11 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       const stage = asStage(rest[0])
       const outcome = rest[1]
       if (outcome !== 'done' && outcome !== 'fail') throw new Error('outcome must be done or fail')
+      // Review gate: every PR comment must be resolved before these stages can pass.
+      if (outcome === 'done' && (stage === 'pr_comments' || stage === 'merge')) {
+        const open = ticketThreads(d, id)
+        if (open.length) throw new Error(`${open.length} unresolved PR review thread(s); fix and resolve them first (sf pr-threads ${id})`)
+      }
       const r = reportStage(d, id, stage, outcome, typeof flags.note === 'string' ? flags.note : undefined, typeof flags.pr === 'string' ? flags.pr : undefined)
       print(`${id} ${stage} ${outcome} (status ${r.status})`)
       return 0
@@ -268,6 +293,80 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       const t = typeof flags.ticket === 'string' ? d.store.getTicket(flags.ticket) : null
       print(modelFor(stage, t ?? {}, d.cfg))
       return 0
+    }
+
+    case 'supervise':
+      io.out(`supervisor: max ${settings(d).maxAgents} agents, tick ${d.cfg.supervisor.tickMs / 1000}s`)
+      supervise(d, { log: (l) => io.out(`[${new Date().toISOString().slice(11, 19)}] ${l}`), maxTicks: typeof flags.ticks === 'string' ? Number(flags.ticks) : undefined, sleep: hooks.sleep })
+      return 0
+
+    case 'supervisor': {
+      if (sub === 'start') {
+        print(`supervisor started in Orca terminal ${startSupervisorPane(d)}`)
+        return 0
+      }
+      if (sub === 'set') {
+        const s = setSettings(d, {
+          ...(typeof flags['max-agents'] === 'string' ? { maxAgents: Number(flags['max-agents']) } : {}),
+          ...(typeof flags['auto-start'] === 'string' ? { autoStart: flags['auto-start'] === 'on' } : {})
+        })
+        print(`max agents ${s.maxAgents}, auto-start ${s.autoStart ? 'on' : 'off'}`)
+        return 0
+      }
+      if (sub === 'status') {
+        const s = d.store.getDoc<SupervisorStatus>('supervisor')
+        if (json) return print(s), 0
+        if (!s) return print('supervisor has not run yet (sf supervisor start)'), 0
+        print(`beat ${new Date(s.beat).toISOString()} · agents ${s.active}/${s.maxAgents} · queue ${s.queue.join(', ') || 'empty'}${s.paused ? ` · PAUSED: ${s.pauseReason}` : ''}`)
+        if (s.usage) print(`usage: session ${s.usage.sessionPct ?? '?'}% · weekly ${s.usage.weeklyPct ?? '?'}%`)
+        for (const a of s.agents) print(`  ${a.id.padEnd(9)} ${a.status.padEnd(11)} ${(a.stageLabel ?? '-').padEnd(18)} ${a.model ?? '-'}${a.retries ? ` · ${a.retries} retries` : ''}`)
+        for (const e of s.events.slice(0, 10)) print(`  ${new Date(e.at).toISOString().slice(11, 19)} ${e.kind} ${e.message}`)
+        return 0
+      }
+      throw new Error(`unknown: sf supervisor ${sub ?? ''}`)
+    }
+
+    case 'adversary': {
+      const r = runAdversary(d, need(sub, 'ticket id'))
+      print(`${r.adversary.agent === 'codex' ? 'Codex' : r.adversary.model}: ${r.verdict} — findings in ${r.file} (also on the PR)`)
+      return 0
+    }
+
+    case 'pr-copilot':
+      print(`copilot review: ${copilotGate(d, need(sub, 'ticket id'), hooks.sleep ?? sleepMs)}`)
+      return 0
+
+    case 'pr-threads': {
+      const threads = ticketThreads(d, need(sub, 'ticket id'))
+      if (json) return print(threads), 0
+      if (!threads.length) print('no unresolved review threads')
+      for (const t of threads) print(`${t.id}  ${t.author}  ${t.path ?? ''}${t.line ? `:${t.line}` : ''}${t.outdated ? ' (outdated)' : ''}
+    ${t.body.split('\n')[0].slice(0, 160)}`)
+      return 0
+    }
+
+    case 'pr-resolve': {
+      need(sub, 'ticket id')
+      const thread = need(rest[0], 'thread id')
+      resolveThread(d.run, thread, typeof flags.reply === 'string' ? flags.reply : undefined)
+      print(`resolved ${thread}`)
+      return 0
+    }
+
+    case 'combo': {
+      const m = prepareCombo(d, need(sub, 'projectId'), rest, new Date(d.store.now()).toISOString().replace(/[-:T.]/g, '').slice(0, 17))
+      print(`combo ${m.id} on ${m.branch} in ${m.worktreePath}\n${comboSummary(m)}`)
+      if (!flags['no-agent']) print(`test agent started in Orca terminal ${launchComboAgent(d, m)}`)
+      else print(`manifest: ${manifestPath(m)}`)
+      return 0
+    }
+
+    case 'combo-report': {
+      const m = readJson(need(sub, 'manifest.json')) as ComboManifest
+      const r = readJson(need(rest[0], 'report.json')) as ComboReport
+      if (typeof r.passed !== 'number' || typeof r.failed !== 'number' || typeof r.summary !== 'string') throw new Error('report needs passed, failed, summary, details')
+      print(`posted combo results to ${postComboReport(d, m, { ...r, details: String(r.details ?? '') }).join(', ')}`)
+      return r.failed === 0 ? 0 : 2
     }
 
     case 'serve': {
