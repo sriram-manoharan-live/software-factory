@@ -393,7 +393,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(`${r.already ? 'already merged' : 'merged'}: ${r.url}`)
         return 0
       }
-      throw new Error(`unknown: sf pr ${sub ?? ''}`)
+      throw new Error(`unknown: sf pr ${sub}`)
     }
 
     case 'pr-copilot':
