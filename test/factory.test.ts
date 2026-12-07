@@ -29,9 +29,11 @@ test('projects: detect, bootstrap (repo, orca, planner), plan mark', async () =>
   assert.equal(rec.repo, 'octo/demo-app')
   assert.equal(rec.phase, 'bootstrapped')
   assert.equal(d.world.repos[0].path, rec.localPath)
-  const planner = Object.values(d.world.terminals)[0]
-  assert.match(planner.command, /--model claude-opus-5-5 .*'\/sf-plan-project p1'/)
-  assert.equal(planner.title, 'Plan: Demo App')
+  // a new project is scoped first: the most capable model at high effort, then it opens the planner
+  const scoper = Object.values(d.world.terminals)[0]
+  assert.match(scoper.command, /--model claude-opus-5-5 --effort high .*'\/sf-project-scope p1'/)
+  assert.equal(scoper.title, 'Scope: Demo App')
+  assert.equal(d.store.getProject('p1')!.scope!.state, 'scoping')
   assert.deepEqual(await detectNewProjects(d), [])
 
   assert.equal(markPlanned(d, 'p1').phase, 'planned')

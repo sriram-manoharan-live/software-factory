@@ -134,19 +134,37 @@ tests, and their interactions, then `sf combo-report` posts the result to every 
 
 ## Skills
 
-`sf install` links these Claude Code skills into `~/.claude/skills`. Agents run them; each one calls
-deterministic `sf` commands for anything that changes Linear, GitHub, Orca or factory state.
+The factory ships six Claude Code skills (in `skills/`). `sf install` links them into
+`~/.claude/skills`. Agents run them; every change to Linear, GitHub, Orca or factory state goes
+through a deterministic `sf` command, never through the agent improvising.
 
-| Skill | Invoked by | When | What it does | `sf` commands it uses |
-|---|---|---|---|---|
-| `/sf-watch` | Orca automation (every 10 min; runs only when `sf watch --check` finds work) | A Linear project enters *started* | Bootstraps each new project: private GitHub repo, Orca project in the left pane, planning agent | `sf watch` |
-| `/sf-plan-project <projectId>` | Planner terminal opened by bootstrap (Opus) | Once per new project | Reads the project, splits it into small tickets with acceptance criteria and true dependencies, has the advisor review the plan, then creates the tickets in Linear | `sf plan validate`, `sf plan apply`, `sf graph` |
-| `/sf-stage <ID> <stage>` | The ticket's conductor, once per stage | Every stage of every ticket | Runs exactly one stage (see table below), reports it, ends its turn | `sf stage`, `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` |
-| `/sf-manual-qa <ID>` | `/sf-stage <ID> qa` | QA stage | Turns acceptance criteria and edge cases into test cases, actually runs each one (CLI, server, browser), posts PASS/FAIL with a table to the Linear ticket | `sf qa-report` |
-| `/sf-combo-test <manifest>` | `sf combo` (test agent in the combo workspace) | On demand, with several features in flight | Tests features together on latest main: full suite, each feature's tests, their interactions; posts a summary to every ticket | `sf combo-report` |
+### Skills in the order a project uses them
 
-Claude Code built-ins used by stages: `/simplify`, `/security-review`, `/code-review`, `/compact`,
+```
+Linear project started
+  └─ /sf-watch ──► bootstrap (repo, Orca project, summary ticket)
+        └─ /sf-project-scope ──► researched scope on the summary ticket
+              └─ /sf-plan-project ──► tickets + dependencies in Linear
+                    └─ per ticket, per stage: /sf-stage  (QA stage: /sf-manual-qa)
+                          └─ on demand, several features together: /sf-combo-test
+```
+
+| # | Skill name | Started by | Model / effort | What it does | Output | `sf` commands it uses |
+|---|---|---|---|---|---|---|
+| 1 | **`sf-watch`** | Orca automation every 10 min (only when `sf watch --check` finds a new project) | default | Picks up Linear projects newly in *started* and bootstraps them: private GitHub repo, Orca project in the left pane, then scoping | repo + Orca project | `sf watch` |
+| 2 | **`sf-project-scope`** | Bootstrap, or `sf project scope <id>` | **most capable model (Opus 5.5) at high effort** (`scoping.model`, `scoping.effort`) | Reads the author's project description and researches it with the **deep-research** skill (web search fallback): prior art, users, technical options with trade-offs, security and compliance, pitfalls. Writes a detailed scope: summary, users and jobs, goals and non-goals, numbered testable requirements (R1…), technical approach, data and interfaces, risks, milestones with acceptance criteria, and **references** cited inline | `.sf/scope.md` in the repo, posted to the project's **Linear summary ticket**; then opens the planner | `sf project scope-post`, `sf project plan` |
+| 3 | **`sf-plan-project`** | `sf-project-scope` (or bootstrap with scoping off, or `sf project plan`); `… replan <goal>` from **Replan** | Opus | Plans from the scope: milestones become tickets in order, every requirement R# is covered (cited in the tickets), true dependencies only, small tickets; the advisor reviews the plan. **Replan mode** adds tickets, depends on existing ones, cancels not-started ones, then resumes or starts the run | Linear tickets + blocked-by relations; plan posted to the summary ticket | `sf plan validate`, `sf plan apply`, `sf graph`, `sf project resume/start` |
+| 4 | **`sf-stage`** | The ticket's conductor, once per stage | per stage (`models`), with provider failover | Runs exactly one pipeline stage of one ticket (table below), reports it with `sf stage`, ends its turn. Commit & push opens the PR; Merge is done by the factory | code, commits, PR | `sf stage`, `sf pr open`, `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` |
+| 5 | **`sf-manual-qa`** | `sf-stage <ID> qa` | Sonnet, fresh session | Turns acceptance criteria and edge cases into test cases, actually runs every one (CLI, server, browser), records actual output | PASS/FAIL table on the ticket's Linear issue | `sf qa-report` |
+| 6 | **`sf-combo-test`** | `sf combo <project> [IDs]` | QA model | Tests several features together on latest main: full suite, each feature's tests, their interactions; reports conflicts per feature | summary comment on every ticket in the combination | `sf combo-report` |
+
+Claude Code built-ins the stages use: `/simplify`, `/security-review`, `/code-review`, `/compact`,
 and the advisor (or an Opus subagent when no advisor tool is available).
+
+**Where the details land:** the project's Linear **summary ticket** collects the scope (with
+references), every plan and replan, every run report, and links to the test recordings. The
+supervisor and planner work from it, so a new run, a replan or a person picking the project up
+starts from the same record.
 
 ### What each stage does
 
