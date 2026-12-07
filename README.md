@@ -65,6 +65,19 @@ Click a lane title (`STAGE n … 🔗`) or "🔗 Copy link to this ticket" in th
 The plugin has **Project panel** and **Stage n lane** links on each project, and **Open in Action
 Center** on each ticket.
 
+## Project summary ticket and test recordings
+
+Every project gets a Linear **summary ticket** ("<Project>: project summary & test recordings")
+the first time it is planned. It is never worked: the factory leaves it out of the dependency tree.
+
+- Each plan and replan (`sf plan apply`) is posted there with its stage tree.
+- When a project run finishes, its report is posted there: the run log, then each ticket's stages,
+  agents, durations, decisions and PR.
+- `sf project record <id> [files…]` uploads test assets (screenshots, logs) to the project repo's
+  `sf-recordings` branch, so they never touch `main`, and posts the run report with a link to
+  each asset.
+- `sf project summary <id>` prints the ticket; `sf project report <id> [--run n]` prints a report.
+
 ## Project runs and decisions
 
 - **Start project** sets the project's run to *running*. The supervisor then starts the ready
