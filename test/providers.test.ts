@@ -265,3 +265,62 @@ test('agent loop launches Codex with its CLI; links; web pane; sidebar names', a
   await assert.rejects(run('web'), /unknown: sf web/)
   mkdirSync(tmp(), { recursive: true })
 })
+
+test('sleep resilience: process timeouts, transient API errors continue, Codex review falls back', async () => {
+  const { realRunner } = await import('../src/exec.ts')
+  const slow = realRunner('node', ['-e', 'setTimeout(() => {}, 5000)'], { timeoutMs: 200 })
+  assert.notEqual(slow.code, 0, 'a hung process is killed instead of stalling the loop')
+
+  const { apiErrorFromTranscript, apiErrorForCwd, claudeProjectDir } = await import('../src/context.ts')
+  const row = (o: object) => JSON.stringify(o)
+  const sleepErr = row({ type: 'assistant', isApiErrorMessage: true, error: 'unknown', timestamp: '2026-12-07T01:00:46Z', message: { content: [{ text: 'API Error: Your computer went to sleep mid-response.' }] } })
+  assert.deepEqual(apiErrorFromTranscript([row({ type: 'user' }), sleepErr, 'junk'].join('\n')), { at: Date.parse('2026-12-07T01:00:46Z'), text: 'API Error: Your computer went to sleep mid-response.' })
+  assert.equal(apiErrorFromTranscript(row({ type: 'assistant', isApiErrorMessage: true, error: 'rate_limit' })), null, 'rate limits are handled separately')
+  assert.equal(apiErrorFromTranscript(row({ type: 'assistant', isApiErrorMessage: true, apiErrorStatus: 429 })), null)
+  assert.equal(apiErrorFromTranscript(row({ type: 'assistant', message: {} })), null)
+  assert.deepEqual(apiErrorFromTranscript(row({ type: 'assistant', isApiErrorMessage: true })), { at: 0, text: 'API error' })
+  assert.equal(apiErrorFromTranscript(''), null)
+  assert.ok(apiErrorFromTranscript([sleepErr, row({ type: 'user' })].join('\n')), 'user rows after the error are skipped')
+  const home = tmp()
+  assert.equal(apiErrorForCwd('/w', home), null)
+  mkdirSync(claudeProjectDir('/w', home), { recursive: true })
+  writeFileSync(join(claudeProjectDir('/w', home), 's.jsonl'), sleepErr)
+  assert.ok(apiErrorForCwd('/w', home))
+
+  // supervisor continues the stage once per error, not while the agent works, not for other providers
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'merge', status: 'needs_input', agentState: 'done', question: { kind: 'question', prompt: 'API Error', options: [], at: 1 }, conductorBeat: 1000 }))
+  d.world.terminals[rec.conductorTerminal!].screen = 'running'
+  const err = { at: 77, text: 'API Error: Your computer went to sleep mid-response.' }
+  const tick = () => superviseTick(d, { now: () => 2000, readRateLimit: () => null, readApiError: () => err, providers: () => state(), pidAlive: () => true })
+  let r = tick()
+  assert.equal(r.events[0].kind, 'api-error-retry')
+  assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, /^\/sf-stage SRI-1 merge \(continue: the previous response was cut off by an API error/)
+  const t = d.store.getTicket('SRI-1')!
+  assert.deepEqual([t.status, t.question, t.apiErrorRetriedAt], ['running', null, 77])
+  r = tick()
+  assert.ok(!r.events.some((e) => e.kind === 'api-error-retry'), 'once per error')
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, apiErrorRetriedAt: null, agentState: 'working' }))
+  assert.ok(!tick().events.some((e) => e.kind === 'api-error-retry'), 'not while working')
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, agentState: 'done', status: 'running' }))
+  assert.ok(tick().events.some((e) => e.kind === 'api-error-retry'))
+  assert.equal(d.store.getTicket('SRI-1')!.status, 'running')
+
+  // Codex review: approvals off; on failure a different Claude model reviews
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, prUrl: 'https://github.com/octo/demo/pull/7', stages: { implement: { status: 'done', model: 'claude-opus-5-5' } } }))
+  mkdirSync(d.store.getTicket('SRI-1')!.worktreePath!, { recursive: true })
+  d.world.account = { codex: { accounts: [{}] } }
+  const { runAdversary } = await import('../src/review.ts')
+  let codexArgs: string[] = []
+  d.world.fail = (c) => {
+    if (c.cmd === 'git' && c.args[0] === 'diff') return { code: 0, stdout: 'd', stderr: '' }
+    if (c.cmd.endsWith('codex')) return (codexArgs = c.args), { code: 1, stdout: '', stderr: 'thread configured for human approval' }
+    if (c.cmd === 'claude') return { code: 0, stdout: 'VERDICT: PASS', stderr: '' }
+    if (c.cmd === 'gh') return { code: 0, stdout: '', stderr: '' }
+    return null
+  }
+  const res = runAdversary(d, 'SRI-1')
+  assert.ok(codexArgs.includes('approval_policy="never"'))
+  assert.deepEqual([res.adversary.agent, res.adversary.model, res.verdict], ['claude', 'claude-fable-5-2', 'PASS'])
+})

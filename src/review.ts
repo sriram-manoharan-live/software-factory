@@ -76,19 +76,32 @@ export function runAdversary(d: Deps, identifier: string): AdversaryResult {
   const issue = d.linear.getIssue(identifier)
   must(d.run, 'git', ['fetch', 'origin', 'main'], { cwd })
   const diff = must(d.run, 'git', ['diff', 'origin/main...HEAD'], { cwd })
-  const adversary = chooseAdversary(d.cfg, rec.stages.implement?.model ?? rec.launch?.model ?? null, d.orca.codexSignedIn())
+  const author = rec.stages.implement?.model ?? rec.launch?.model ?? null
+  const adversary = chooseAdversary(d.cfg, author, d.orca.codexSignedIn())
   const prompt = adversaryPrompt(issue, diff)
   const dir = join(cwd, '.sf', 'review')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${identifier}.md`)
   rmSync(file, { force: true }) // never read a previous run's findings as this run's
   let findings: string
+  const viaClaude = (model: string) => {
+    const out = must(d.run, d.cfg.agent.command, ['-p', '--model', model, '--permission-mode', 'plan', '--allowedTools', 'Read,Grep,Glob'], { cwd, input: prompt, timeoutMs: 20 * 60_000 })
+    writeFileSync(file, out)
+    return out
+  }
   if (adversary.agent === 'codex') {
-    must(d.run, codexBin(), ['exec', '-s', 'read-only', '-C', cwd, '--skip-git-repo-check', '-o', file, '-'], { cwd, input: prompt })
-    findings = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    // Read-only and non-interactive: never wait for an approval no one can give.
+    const r = d.run(codexBin(), ['exec', '-s', 'read-only', '-c', 'approval_policy="never"', '-C', cwd, '--skip-git-repo-check', '-o', file, '-'], { cwd, input: prompt, timeoutMs: 20 * 60_000 })
+    if (r.code === 0) findings = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    else {
+      // Codex unavailable for this run: a different Claude model than the author still reviews.
+      const fallback = chooseAdversary({ ...d.cfg, review: { ...d.cfg.review, adversary: 'claude' } }, author, false)
+      adversary.agent = 'claude'
+      adversary.model = fallback.model
+      findings = viaClaude(fallback.model as string)
+    }
   } else {
-    findings = must(d.run, d.cfg.agent.command, ['-p', '--model', adversary.model as string, '--permission-mode', 'plan', '--allowedTools', 'Read,Grep,Glob'], { cwd, input: prompt })
-    writeFileSync(file, findings)
+    findings = viaClaude(adversary.model as string)
   }
   const verdict = /VERDICT:\s*PASS/.test(findings) ? 'PASS' : 'CHANGES'
   const who = adversary.agent === 'codex' ? 'Codex (OpenAI)' : adversary.model

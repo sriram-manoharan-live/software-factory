@@ -124,3 +124,28 @@ export function resetTimeFrom(text: string, now: number): number | null {
   if (d.getTime() <= now) d.setDate(d.getDate() + 1)
   return d.getTime()
 }
+
+/**
+ * The session's latest assistant turn, if it is a transient API error that is not a rate limit
+ * (the machine slept mid-response, overloaded, network). Retrying the stage fixes these.
+ */
+export function apiErrorFromTranscript(text: string): RateLimitHit | null {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let row: { type?: string; isApiErrorMessage?: boolean; error?: string; apiErrorStatus?: number; timestamp?: string; message?: { content?: { text?: string }[] } }
+    try {
+      row = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    if (row.type !== 'assistant') continue
+    if (!row.isApiErrorMessage || row.error === 'rate_limit' || row.apiErrorStatus === 429) return null
+    return { at: Date.parse(row.timestamp ?? '') || 0, text: row.message?.content?.[0]?.text ?? 'API error' }
+  }
+  return null
+}
+
+export function apiErrorForCwd(cwd: string, claudeHome?: string): RateLimitHit | null {
+  const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
+  return t ? apiErrorFromTranscript(readFileSync(t, 'utf8')) : null
+}

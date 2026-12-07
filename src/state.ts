@@ -106,6 +106,8 @@ export interface TicketRecord {
   conductorBeat?: number
   /** A prompt to submit once a freshly (re)launched agent is ready (provider failover mid-stage). */
   pendingPrompt?: string | null
+  /** Timestamp of the transient API error the supervisor last retried (one retry per error). */
+  apiErrorRetriedAt?: number | null
   /** Reset time of the rate limit this ticket was last reported for (event de-duplication). */
   rateLimitedUntil?: number | null
   /** Process id of the conductor driving this ticket (only one may run). */

@@ -4,7 +4,8 @@
 // stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
 // <state>/supervisor.json for the Action Center and plugin.
 import { pidAlive } from './conductor.ts'
-import { rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
+import type { StageId } from './config.ts'
+import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
 import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
@@ -17,7 +18,7 @@ import type { TicketStatus } from './status.ts'
 
 export interface SupervisorEvent {
   at: number
-  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'switched-provider' | 'resumed' | 'paused' | 'unpaused' | 'error'
+  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'switched-provider' | 'resumed' | 'api-error-retry' | 'paused' | 'unpaused' | 'error'
   ticket?: string
   project?: string
   message: string
@@ -110,6 +111,7 @@ export interface TickOptions {
   readRateLimit?: (cwd: string) => RateLimitHit | null
   /** Whether a process id is alive (a conductor process still running is not restarted). */
   pidAlive?: (pid: number) => boolean
+  readApiError?: (cwd: string) => RateLimitHit | null
 }
 
 export interface TickReport {
@@ -134,7 +136,7 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
 
   for (const t of activeTickets(d)) {
     try {
-      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live)
+      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live, opts.readApiError ?? apiErrorForCwd)
     } catch (e) {
       ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
     }
@@ -225,7 +227,8 @@ function repair(
   alive: (pid: number) => boolean,
   ev: (e: Omit<SupervisorEvent, 'at'>) => void,
   limits: Partial<Record<ProviderId, number>>,
-  live: () => ProviderState
+  live: () => ProviderState,
+  readApiError: (cwd: string) => RateLimitHit | null
 ): number | null {
   const id = t.identifier
   const base = { ticket: id, project: t.projectId }
@@ -281,7 +284,16 @@ function repair(
     }
     return cooldownUntil
   }
-  // 4. Failed stage: retry with the failure note, up to maxRetries.
+  // 4. A transient API error ended the agent's turn (machine slept, overloaded): carry on, once per error.
+  const apiErr = t.worktreePath && provider === 'claude' && t.stage && t.agentState !== 'working' ? readApiError(t.worktreePath) : null
+  if (apiErr && t.apiErrorRetriedAt !== apiErr.at) {
+    const stage = t.stage as StageId
+    d.store.updateTicket(id, (r) => ({ ...r, apiErrorRetriedAt: apiErr.at, status: r.status === 'needs_input' ? 'running' : r.status, question: null }))
+    d.orca.send(t.agentTerminal as string, `${stagePrompt(id, stage)} (continue: the previous response was cut off by an API error: ${apiErr.text.slice(0, 120)})`)
+    ev({ kind: 'api-error-retry', ...base, message: `${id}: ${apiErr.text.slice(0, 100)}; continued ${stageDef(stage).label}` })
+    return cooldownUntil
+  }
+  // 5. Failed stage: retry with the failure note, up to maxRetries.
   const run = t.stage ? t.stages[t.stage] : undefined
   if (t.stage && run?.status === 'failed') {
     const used = t.retries?.[t.stage] ?? 0

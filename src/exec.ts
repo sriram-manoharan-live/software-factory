@@ -12,6 +12,8 @@ export interface RunOptions {
   cwd?: string
   input?: string
   env?: Record<string, string>
+  /** Kill the process after this long (default 120 s); a hung CLI must never stall a loop. */
+  timeoutMs?: number
 }
 
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => RunResult
@@ -22,7 +24,9 @@ export const realRunner: Runner = (cmd, args, opts = {}) => {
     input: opts.input,
     env: opts.env ? { ...process.env, ...opts.env } : process.env,
     encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: opts.timeoutMs ?? 120_000,
+    killSignal: 'SIGKILL'
   })
   return {
     code: r.status ?? 1,
