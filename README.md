@@ -19,8 +19,45 @@ Ticket start (Action Center ▶ / plugin / sf start)
        └─ pane 2: sf conduct <ID>   deterministic conductor, one stage per agent turn
 
 Pipeline: Plan → Implement → Commit & push (draft PR) → Advisor → Simplify → Security review
-          → Code review → Sync main → Commit & push → Manual QA (results on Linear) → Merge
+          → Code review → Adversarial review (Codex / other model) → PR comments (Copilot, resolve all)
+          → Sync main → Commit & push → Manual QA (results on Linear) → Merge
+
+Supervisor (sf supervise, its own Orca pane): agent cap, usage throttle, auto-start, auto-repair
+Combo testing (sf combo): several features merged onto main in one workspace, tested together
 ```
+
+## Supervisor
+
+`sf supervisor start` opens it in an Orca pane, and `sf supervisor status` shows its state. The
+Action Center shows it on every project page, where you can change the agent cap live.
+
+- **Agent cap:** `supervisor.maxAgents` (default 3, editable live). Ready tickets are started
+  automatically, one per tick and `minStartGapMs` apart, so agents don't all hit the API at once.
+- **Rate limits:** it reads Claude usage from Orca (session and weekly %). At
+  `sessionPausePct`/`weeklyPausePct` (85/90) it pauses: running stages finish, but conductors don't
+  open new stages and nothing new starts. An agent that hits a 429 pauses everything until the
+  stated reset time (or `rateLimitCooldownMs`), and is then told to carry on.
+- **Repairs:** restarts a dead agent pane (the conversation continues), re-runs a stalled, exited
+  or closed conductor, and retries a failed stage with its failure note (`maxRetries`, default 2)
+  before handing it to a person. Only one conductor can run per ticket.
+
+## Review gates
+
+- **Adversarial review:** `sf adversary <ID>` has a different model than the author review the
+  diff. That's Codex when signed in, otherwise the first of `review.adversaryModels` that isn't
+  the implementing model. Findings go to `.sf/review/<ID>.md` and a PR comment, and the agent
+  fixes them or replies on the PR.
+- **PR comments:** `sf pr-copilot <ID>` requests Copilot's review and waits for it.
+  `sf pr-threads <ID>` lists unresolved threads, and `sf pr-resolve <ID> <thread> --reply …`
+  answers and resolves one. `pr_comments` and `merge` can't be reported done while any thread is
+  open.
+
+## Combo testing
+
+`sf combo <project> [IDs…]` creates a `combo-<id>` Orca workspace on latest `origin/main` and merges
+each open feature PR into it. It records conflicts and each feature's diff and changed tests in
+`.sf/combo/<id>.json`, then starts `/sf-combo-test`. That agent runs the full suite, each feature's
+tests, and their interactions, then `sf combo-report` posts the result to every ticket involved.
 
 ## Status colors
 
@@ -68,6 +105,9 @@ Claude Code.
 | `sf qa-report <ID> <report.json>` | Post QA results to the Linear ticket |
 | `sf close <ID>` | Remove a done ticket's workspace |
 | `sf status [<ID>]`, `sf model <stage>` | Inspect |
+| `sf supervise`, `sf supervisor start\|status\|set` | Supervisor loop, pane, status, `--max-agents` / `--auto-start` |
+| `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` | Review gates |
+| `sf combo`, `sf combo-report` | Combined testing of several features |
 
 ## Models, context and compaction
 
@@ -76,6 +116,8 @@ Claude Code.
 - `models`: model per stage. Defaults: opus for plan, advisor, security and code review; sonnet
   for implement, simplify, sync and QA; haiku for commit/push and merge. `complexModel` replaces
   the implement model when a ticket's estimate ≥ `complexEstimate` or it is labelled `complex`.
+- Agents run in Claude's `auto` permission mode: routine actions are approved by its safety check,
+  risky ones still ask (🔴). Set `agent.permissionMode` to `acceptEdits` to be asked more.
 - Model switches **relaunch** the agent with `--model … --continue`. The conversation carries
   over, and your saved default model is never changed. (Claude's `/model` would overwrite it.)
 - `context.compactBefore` (default advisor, code review): `/compact` with a focused summary.
