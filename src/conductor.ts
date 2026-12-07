@@ -151,8 +151,9 @@ export interface TickResult {
   rec: TicketRecord
   actions: Action[]
   finished: boolean
-  /** A new stage was due but the supervisor is pausing for usage limits. */
+  /** A new stage was due but the project or the supervisor is paused. */
   held?: boolean
+  heldBy?: string | null
 }
 
 /** Observe the agent, decide, and apply. turnSeen is tracked by the caller across ticks. */
@@ -183,7 +184,9 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   let actions = decide(rec, obs, d.cfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
-  const held = actions.some((a) => a.kind === 'start-stage') && (isPaused(d, now) || projectPaused(d, rec.projectId))
+  const wantsStage = actions.some((a) => a.kind === 'start-stage')
+  const heldBy = !wantsStage ? null : projectPaused(d, rec.projectId) ? 'project paused' : isPaused(d, now) ? 'supervisor paused for usage limits' : null
+  const held = heldBy !== null
   if (held) actions = []
   rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
@@ -248,7 +251,7 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     }
   }
   if (actions.length) syncSidebar(d, rec)
-  return { rec, actions, finished, held, turnSeen: nextSeen }
+  return { rec, actions, finished, held, heldBy, turnSeen: nextSeen }
 }
 
 export interface ConductOptions extends TickOptions {
@@ -290,7 +293,7 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
     const resumed = i === 0 ? resumeInterrupted(d, identifier, opts) : null
     if (resumed) opts.log(`${identifier}: resumed interrupted stage → ${resumed}`)
     const r = conductTick(d, identifier, turnSeen, opts)
-    if (r.held && !wasHeld) opts.log(`${identifier}: next stage waiting — supervisor paused for usage limits`)
+    if (r.held && !wasHeld) opts.log(`${identifier}: next stage waiting — ${r.heldBy}`)
     if (!r.held && wasHeld && r.actions.length) opts.log(`${identifier}: supervisor resumed; continuing`)
     wasHeld = r.held === true
     turnSeen = r.turnSeen

@@ -181,7 +181,7 @@ test('conductor: project pause holds new stages; questions captured; answers sen
   agent.state = 'done'
   pauseProject(d, 'p1')
   const r = tick()
-  assert.deepEqual([r.actions, r.held], [[], true])
+  assert.deepEqual([r.actions, r.held, r.heldBy], [[], true, 'project paused'])
   resumeProject(d, 'p1')
   assert.equal(tick().rec.stage, 'implement')
   const h = d.store.getTicket('SRI-1')!.history!.map((x) => `${x.stage}:${x.event}`)
