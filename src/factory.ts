@@ -1,6 +1,7 @@
 // Factory operations: the verbs behind `sf`, the Action Center API and the Orca plugin.
 import { join } from 'node:path'
 import { initialLaunch } from './agent.ts'
+import { startPlanning, startScoping } from './scope.ts'
 import { answerInput, withHistory } from './question.ts'
 import type { FactoryConfig, StageId } from './config.ts'
 import type { Runner } from './exec.ts'
@@ -54,9 +55,11 @@ export function bootstrapProject(d: Deps, p: LinearProject, opts: { launchPlanne
     phase: existing?.phase === 'planned' ? 'planned' : 'bootstrapped',
     createdAt: existing?.createdAt ?? d.store.now()
   })
+  // New projects are researched and scoped first (the scope agent then opens the planner);
+  // with scoping off, the planner starts straight away.
   if (opts.launchPlanner && rec.phase !== 'planned') {
-    const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${p.id}`)}`
-    d.orca.createTerminal(pathSelector(repo.localPath), `Plan: ${p.name}`, cmd, true)
+    if (d.cfg.scoping.enabled) startScoping(d, p.id)
+    else startPlanning(d, p.id)
   }
   return rec
 }

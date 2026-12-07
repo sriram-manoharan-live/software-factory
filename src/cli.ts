@@ -12,6 +12,7 @@ import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
 import { projectReport } from './report.ts'
 import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
+import { postScope, startPlanning, startScoping } from './scope.ts'
 import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
@@ -61,6 +62,9 @@ Projects
   sf project run <id> [--json]      Run state and log
   sf project report <id> [--run <n>] [--post <ISSUE>] [--append <file.md>]   Markdown record of a run
   sf project summary <id>           The project's summary ticket (created when it is planned)
+  sf project scope <id>             Research and write a detailed, referenced scope (skill sf-project-scope)
+  sf project scope-post <id> <file> Post a scope to the summary ticket
+  sf project plan <id>              Open the planner (skill sf-plan-project)
   sf project record <id> [files...] [--run <n>]   Upload test assets and post the run report to the summary ticket
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
@@ -200,6 +204,19 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       if (sub === 'replan') {
         const r = replanProject(d, need(rest[0], 'projectId'), typeof flags.goal === 'string' ? flags.goal : undefined)
         print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
+        return 0
+      }
+      if (sub === 'scope') {
+        print(`scoping agent (${d.cfg.scoping.model}, effort ${d.cfg.scoping.effort}) opened in Orca terminal ${startScoping(d, need(rest[0], 'projectId'))}`)
+        return 0
+      }
+      if (sub === 'scope-post') {
+        const r = postScope(d, need(rest[0], 'projectId'), need(rest[1], 'scope.md'))
+        print(`scope posted to ${r.ticket}${r.parts > 1 ? ` in ${r.parts} parts` : ''}`)
+        return 0
+      }
+      if (sub === 'plan') {
+        print(`planner opened in Orca terminal ${startPlanning(d, need(rest[0], 'projectId'))}`)
         return 0
       }
       if (sub === 'summary') {

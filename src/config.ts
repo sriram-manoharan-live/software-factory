@@ -79,6 +79,8 @@ export interface FactoryConfig {
     /** Hold a macOS idle-sleep assertion (caffeinate -i) while agents are active. */
     keepAwake: boolean
   }
+  /** Project scoping (research before planning): the most capable model at high effort. */
+  scoping: { enabled: boolean; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
   /**
    * Agent providers in failover order. Before each stage the first provider that is installed,
    * under switchAtPct of its usage limits and not rate-limited is used.
@@ -151,6 +153,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       rateLimitCooldownMs: 15 * 60_000,
       keepAwake: true
     },
+    scoping: { enabled: true, model: 'claude-opus-5-5', effort: 'high' },
     providers: {
       order: ['claude', 'codex', 'cursor'],
       switchAtPct: 80,
