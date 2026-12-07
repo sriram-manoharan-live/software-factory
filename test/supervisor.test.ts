@@ -9,6 +9,7 @@ import { validateConfig, defaultConfig } from '../src/config.ts'
 import { claudeProjectDir, rateLimitForCwd, rateLimitFromTranscript, resetTimeFrom } from '../src/context.ts'
 import type { RunResult } from '../src/exec.ts'
 import { bootstrapProject, markPlanned, projectView, startTicket } from '../src/factory.ts'
+import { startProject } from '../src/projectrun.ts'
 import { Orca } from '../src/orca.ts'
 import { adversaryPrompt, chooseAdversary, codexBin, copilotGate, copilotReviewed, listThreads, prRef, requestCopilot, resolveThread, runAdversary } from '../src/review.ts'
 import { api, ViewCache } from '../src/server.ts'
@@ -31,6 +32,7 @@ function seeded(clock?: () => number) {
   w.addIssue('SRI-3', 'Docs', { project: { id: 'p1' } })
   bootstrapProject(d, { id: 'p1', name: 'Demo', statusType: 'started' }, { launchPlanner: false })
   markPlanned(d, 'p1')
+  startProject(d, 'p1')
   return d
 }
 
@@ -130,15 +132,28 @@ test('supervisor schedules ready tickets one at a time under the cap, spaced out
   now += d.cfg.supervisor.minStartGapMs
   r = tick()
   assert.deepEqual(r.events.map((e) => e.ticket), ['SRI-3'])
-  // cap reached
+  // stage 2 waits until every stage-1 ticket is finished
   setSettings(d, { maxAgents: 2 })
   d.world.issues['SRI-1'].state = { name: 'Done', type: 'completed' }
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done' }))
   now += d.cfg.supervisor.minStartGapMs
   r = tick()
+  assert.deepEqual(r.events, [], 'SRI-2 is ready but stage 1 still has SRI-3 running')
+  d.store.updateTicket('SRI-3', (t) => ({ ...t, status: 'done' }))
+  now += d.cfg.supervisor.minStartGapMs
+  r = tick()
   assert.deepEqual(r.events.map((e) => e.ticket), ['SRI-2'])
+  const log = d.store.getProject('p1')!.run!.log.map((e) => e.message)
+  assert.deepEqual(log.filter((m) => m.startsWith('stage')), ['stage 1 of 2: SRI-1, SRI-3', 'stage 2 of 2: SRI-2'])
   now += d.cfg.supervisor.minStartGapMs
   assert.deepEqual(tick().status.queue, [])
+  // all done: the run finishes by itself
+  d.store.updateTicket('SRI-2', (t) => ({ ...t, status: 'done' }))
+  now += d.cfg.supervisor.minStartGapMs
+  tick()
+  const run = d.store.getProject('p1')!.run!
+  assert.equal(run.state, 'done')
+  assert.match(run.log.at(-1)!.message, /^run 1 finished: all 3 tickets done$/)
   // a supervisor started by another process keeps its own startedAt
   assert.equal(tick().status.startedAt, r.status.startedAt)
   d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor'), pid: -1 })
@@ -263,14 +278,14 @@ test('supervisor repairs: dead agents, ended or stalled conductors, failed stage
 
 test('supervisor: start failures and unlistable projects are reported, loop and pane', () => {
   const d = seeded()
-  d.store.putProject({ id: 'p2', name: 'Broken', slug: 'b', phase: 'planned', createdAt: 9 })
+  d.store.putProject({ id: 'p2', name: 'Broken', slug: 'b', phase: 'planned', createdAt: 9, run: { state: 'running', runs: 1, log: [] } })
   d.world.fail = (c) => (c.args.includes('list-issues') && c.args.includes('p2') ? fail('linear down') : null)
   assert.deepEqual(readyQueue(d).map((q) => q.id), ['SRI-1', 'SRI-3'])
-  // a finished factory-only project is not re-read; one with open work is
-  d.store.putProject({ id: 'local-done', name: 'Old', slug: 'o', phase: 'planned', createdAt: 1e12 })
+  // only running projects are read: a finished run is not, one with open work is
+  d.store.putProject({ id: 'local-done', name: 'Old', slug: 'o', phase: 'planned', createdAt: 1e12, run: { state: 'done', runs: 1, log: [] } })
   d.store.upsertTicket('SRI-40', () => ({ identifier: 'SRI-40', projectId: 'local-done', title: 'x', stages: {}, status: 'done' }))
   d.world.addIssue('SRI-41', 'Local open')
-  d.store.putProject({ id: 'local-open', name: 'Open', slug: 'p', phase: 'planned', createdAt: 1e12 + 1 })
+  d.store.putProject({ id: 'local-open', name: 'Open', slug: 'p', phase: 'planned', createdAt: 1e12 + 1, run: { state: 'running', runs: 1, log: [] } })
   d.store.upsertTicket('SRI-41', () => ({ identifier: 'SRI-41', projectId: 'local-open', title: 'Local open', stages: {}, status: 'ready', retries: { plan: 1 } }))
   const calls = d.world.calls.length
   assert.deepEqual(readyQueue(d).map((q) => q.id), ['SRI-1', 'SRI-3', 'SRI-41'])

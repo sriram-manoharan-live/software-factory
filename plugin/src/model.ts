@@ -51,6 +51,22 @@ export const STAGES: readonly { id: string; label: string }[] = [
   { id: 'merge', label: 'Merge' }
 ]
 
+export interface Question {
+  kind: 'permission' | 'choice' | 'question'
+  prompt: string
+  options: { key: string; label: string }[]
+  at: number
+}
+
+export interface HistoryEntry {
+  at: number
+  stage: string | null
+  event: string
+  model?: string
+  note?: string
+  run?: number
+}
+
 /** The subset of a factory TicketRecord the plugin reads. */
 export interface TicketRecord {
   identifier: string
@@ -63,6 +79,9 @@ export interface TicketRecord {
   contextTokens?: number | null
   worktreePath?: string
   prUrl?: string | null
+  question?: Question | null
+  history?: HistoryEntry[]
+  run?: number
   updatedAt: number
 }
 
@@ -70,6 +89,18 @@ export interface ProjectRecord {
   id: string
   name: string
   repo?: string
+  phase?: string
+  run?: { state: 'idle' | 'running' | 'paused' | 'done'; runs: number; level?: number | null; log: { at: number; kind: string; message: string }[] }
+}
+
+export interface ProjectRow {
+  id: string
+  name: string
+  state: 'idle' | 'running' | 'paused' | 'done'
+  runs: number
+  stage: number | null
+  planned: boolean
+  last: string | null
 }
 
 export interface StageRow {
@@ -97,11 +128,15 @@ export interface TicketRow {
   compactDue: boolean
   branchKey: string
   prUrl: string | null
+  question: Question | null
+  history: HistoryEntry[]
+  run: number
   updatedAt: number
 }
 
 export interface Snapshot {
   tickets: TicketRow[]
+  projects: ProjectRow[]
   counts: Record<TicketStatus, number>
   actionCenterUrl: string
   compactWarnPct: number
@@ -140,6 +175,9 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
     compactDue: pct !== null && pct >= warnPct && (t.status === 'running' || t.status === 'needs_input'),
     branchKey: t.identifier.toLowerCase(),
     prUrl: t.prUrl ?? null,
+    question: t.question ?? null,
+    history: (t.history ?? []).slice(-15).reverse(),
+    run: t.run ?? 0,
     updatedAt: t.updatedAt
   }
 }
@@ -152,7 +190,16 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.id.localeCompare(b.id, 'en', { numeric: true }))
   const counts = { blocked: 0, ready: 0, running: 0, needs_input: 0, failed: 0, done: 0, closed: 0 } as Record<TicketStatus, number>
   for (const t of tickets) counts[t.status]++
-  return { tickets: rows, counts, ...opts }
+  const projectRows: ProjectRow[] = projects.map((p) => ({
+    id: p.id,
+    name: p.name,
+    state: p.run?.state ?? 'idle',
+    runs: p.run?.runs ?? 0,
+    stage: p.run?.level ?? null,
+    planned: p.phase === 'planned',
+    last: p.run?.log.at(-1)?.message ?? null
+  }))
+  return { tickets: rows, projects: projectRows, counts, ...opts }
 }
 
 /** The ticket a workspace belongs to, from its branch (sf/sri-12-...) or folder name (sri-12). */
@@ -199,7 +246,7 @@ export function transitions(prev: Record<string, { status: TicketStatus; stage: 
     const p = prev[t.id]
     const stage = t.stageLabel ? ` (${t.stageLabel})` : ''
     if (t.status !== p?.status) {
-      if (t.status === 'needs_input') out.push({ key: `${t.id}:input:${t.stage}`, title: `${t.id} needs your input`, body: `${t.title}${stage}` })
+      if (t.status === 'needs_input') out.push({ key: `${t.id}:input:${t.stage}`, title: `${t.id} needs your input`, body: t.question ? `${t.question.prompt.split('\n')[0].slice(0, 140)}${stage}` : `${t.title}${stage}` })
       if (t.status === 'failed') out.push({ key: `${t.id}:failed:${t.stage}`, title: `${t.id} failed${stage}`, body: t.title })
       if (t.status === 'done' && p) out.push({ key: `${t.id}:done`, title: `${t.id} done ✅`, body: t.title })
     }

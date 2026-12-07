@@ -7,6 +7,8 @@ import { rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
 import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
+import { advance } from './projectrun.ts'
+import { withHistory } from './question.ts'
 import { stageDef, stagePrompt } from './pipeline.ts'
 import type { TicketRecord } from './state.ts'
 import type { TicketStatus } from './status.ts'
@@ -174,13 +176,15 @@ function agentRow(t: TicketRecord): AgentRow {
   }
 }
 
-/** Ready tickets across planned projects, oldest project first. */
+/**
+ * Tickets to start now: for each running project (oldest first), the ready tickets of its current
+ * dependency stage. Advancing also records stage changes and finishes runs that are complete.
+ */
 export function readyQueue(d: Deps): { id: string; project: string }[] {
   const out: { id: string; project: string }[] = []
-  const finishedLocal = (id: string) => id.startsWith('local-') && d.store.listTickets(id).every((t) => t.status === 'done' || t.status === 'closed')
-  for (const p of d.store.listProjects().filter((x) => x.phase === 'planned' && !finishedLocal(x.id))) {
+  for (const p of d.store.listProjects().filter((x) => x.run?.state === 'running')) {
     try {
-      for (const id of projectView(d, p.id).ready) out.push({ id, project: p.id })
+      for (const id of advance(d, projectView(d, p.id))) out.push({ id, project: p.id })
     } catch {
       // a project Linear cannot list right now is skipped this tick
     }
@@ -226,7 +230,7 @@ function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | n
     if (used < d.cfg.supervisor.maxRetries) {
       const stage = t.stage
       const rec = d.store.updateTicket(id, (r) => ({
-        ...r,
+        ...withHistory(r, { at: now, stage, event: 'retry', note: run.note }),
         status: 'running',
         stageDoneThisTurn: false,
         retries: { ...r.retries, [stage]: used + 1 },

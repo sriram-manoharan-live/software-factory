@@ -41,7 +41,7 @@ export class World {
   terminals: Record<string, { handle: string; worktree: string; title: string; command: string; alive: boolean; sent: string[]; screen?: string }> = {}
   /** Ticket record seen by the conductor pane at the moment it was spawned (start-order check). */
   onSplit: ((command: string) => void) | null = null
-  agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null }[] = []
+  agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null; lastAssistantMessage?: string }[] = []
   onSend: ((handle: string, text: string) => void) | null = null
   ghRepos = new Set<string>()
   account: Record<string, unknown> = { codex: { accounts: [], systemDefault: { hasAuth: false } }, rateLimits: { claude: { session: { usedPercent: 10, resetsAt: 9_000_000 }, weekly: { usedPercent: 5, resetsAt: 99_000_000 } } } }

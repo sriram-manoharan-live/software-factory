@@ -7,6 +7,23 @@ import type { StageId } from './config.ts'
 import { sleepMs } from './exec.ts'
 import type { AgentState, TicketStatus } from './status.ts'
 
+export interface RunLogEntry {
+  at: number
+  kind: 'started' | 'stage' | 'paused' | 'resumed' | 'replan' | 'finished'
+  message: string
+}
+
+/** A project run: the supervisor walks the dependency tree stage by stage while it is running. */
+export interface ProjectRun {
+  state: 'idle' | 'running' | 'paused' | 'done'
+  runs: number
+  startedAt?: number
+  finishedAt?: number
+  /** Dependency stage (0-based level) currently being worked. */
+  level?: number | null
+  log: RunLogEntry[]
+}
+
 export interface ProjectRecord {
   id: string // Linear project id
   name: string
@@ -16,6 +33,7 @@ export interface ProjectRecord {
   localPath?: string
   orcaRepoId?: string
   phase: 'detected' | 'bootstrapped' | 'planned'
+  run?: ProjectRun
   createdAt: number
   updatedAt: number
 }
@@ -35,6 +53,24 @@ export interface LaunchSpec {
   model: string
   resume: boolean // continue the previous conversation (false = fresh context)
   seq: number
+}
+
+/** What a waiting agent is asking, captured from its screen for the decision panel. */
+export interface Question {
+  kind: 'permission' | 'choice' | 'question'
+  prompt: string
+  options: { key: string; label: string }[]
+  at: number
+}
+
+/** One event in a ticket's history (each stage run, retry and answer). */
+export interface HistoryEntry {
+  at: number
+  stage: StageId | null
+  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input'
+  model?: string
+  note?: string
+  run?: number
 }
 
 export interface TicketRecord {
@@ -58,6 +94,10 @@ export interface TicketRecord {
   stageDoneThisTurn?: boolean
   prUrl?: string | null
   launch?: LaunchSpec
+  question?: Question | null
+  history?: HistoryEntry[]
+  /** Which `sf start` of this ticket the current agent belongs to (1, 2, …). */
+  run?: number
   /** Last time the conductor ticked (the supervisor restarts stale conductors). */
   conductorBeat?: number
   /** Process id of the conductor driving this ticket (only one may run). */

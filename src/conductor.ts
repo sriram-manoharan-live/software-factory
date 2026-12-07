@@ -5,6 +5,8 @@ import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { startReady, syncSidebar, type Deps } from './factory.ts'
 import { isPaused } from './supervisor.ts'
+import { projectPaused } from './projectrun.ts'
+import { parseQuestion, withHistory } from './question.ts'
 import { contextActionBefore, firstStage, modelFor, nextStage, stageDef, stagePrompt } from './pipeline.ts'
 import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
@@ -160,7 +162,7 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   let actions = decide(rec, obs, d.cfg)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
-  const held = actions.some((a) => a.kind === 'start-stage') && isPaused(d, now)
+  const held = actions.some((a) => a.kind === 'start-stage') && (isPaused(d, now) || projectPaused(d, rec.projectId))
   if (held) actions = []
   rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
@@ -180,7 +182,8 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     } else if (a.kind === 'start-stage') {
       nextSeen = false
       rec = d.store.updateTicket(identifier, (t) => ({
-        ...t,
+        ...withHistory(t, { at: d.store.now(), stage: a.stage, event: 'start', model: a.model }),
+        question: null,
         stage: a.stage,
         stageDoneThisTurn: false,
         status: 'running',
@@ -189,7 +192,12 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     } else if (a.kind === 'prompt') {
       submitPrompt(d, term, a.text, sleep)
     } else if (a.kind === 'status') {
-      rec = d.store.updateTicket(identifier, (t) => ({ ...t, status: a.status }))
+      // Waiting on a person: capture what is being asked for the decision panel.
+      const question = a.status === 'needs_input' ? parseQuestion(d.orca.screen(term), d.orca.lastMessage(rec.worktreeSelector as string), d.store.now()) : null
+      rec = d.store.updateTicket(identifier, (t) => {
+        const base = { ...t, status: a.status, question }
+        return a.status === 'needs_input' ? withHistory(base, { at: d.store.now(), stage: t.stage as StageId, event: 'needs-input', note: question?.prompt.split('\n')[0].slice(0, 200) }) : base
+      })
     } else {
       finished = true
       d.linear.setState(identifier, d.cfg.pipeline.autoMerge ? d.cfg.linear.states.done : d.cfg.linear.states.review)

@@ -119,6 +119,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     checkId(id)
     return act(['start', id, '--force'])
   })
+  orca.panels.handle('sf.answer', ({ id, answer }) => {
+    checkId(id)
+    if (!answer.trim()) throw new Error('empty answer')
+    return act(['answer', id, answer])
+  })
+  orca.panels.handle('sf.project', ({ id, action }) => {
+    if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)
+    if (!['start', 'pause', 'resume', 'replan'].includes(action)) throw new Error(`invalid action: ${action}`)
+    return act(['project', action, id])
+  })
   orca.panels.handle('sf.close', ({ id }) => {
     checkId(id)
     return act(['close', id])

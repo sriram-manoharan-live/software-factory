@@ -13,7 +13,7 @@ function host(ctx: unknown = { workspaceId: 'w2', branch: 'sf/sri-2-build-the-ap
   const h = mockHost({
     capabilities: CAPS,
     results: { 'workspace.readContext': ctx },
-    requests: { 'sf.snapshot': () => snapshot, 'sf.act': reply('act'), 'sf.start': reply('start'), 'sf.close': reply('close') }
+    requests: { 'sf.snapshot': () => snapshot, 'sf.act': reply('act'), 'sf.start': reply('start'), 'sf.close': reply('close'), 'sf.answer': reply('answer'), 'sf.project': reply('project') }
   })
   return { h, sent }
 }
@@ -23,7 +23,7 @@ test('focused ticket: red callout, compaction reminder, stages, prompt and compa
   const view = await mount(panel, { host: h })
   const summary = view.summary().join('\n')
   assert.match(summary, /Software Factory/)
-  assert.match(summary, /Agent is waiting for you/)
+  assert.match(summary, /Permission requested/)
   assert.match(summary, /Context at 70%/)
   assert.ok(view.find({ text: /🔴\ SRI\-2\ ·\ Build\ the\ API/ }))
   await view.press({ text: 'Continue stage' })
@@ -78,5 +78,71 @@ test('unreadable workspace context: list only, no focused card', async () => {
   const view = await mount(panel, { host: h })
   assert.equal(view.find({ text: 'Continue stage' }), null)
   assert.match(view.summary().join('\n'), /Tickets/)
+  await view.unmount()
+})
+
+test('status chips filter the ticket list and toggle back', async () => {
+  const { h } = host(null)
+  const view = await mount(panel, { host: h })
+  assert.ok(view.find({ text: /1 needs input/ }))
+  await view.press({ text: /1 needs input/ })
+  assert.match(view.summary().join('\n'), /Needs input tickets/)
+  assert.equal(view.find({ text: /SRI-3 Write the docs/ }), null)
+  assert.ok(view.find({ text: /SRI-2 Build the API/ }))
+  await view.press({ text: /1 needs input/ })
+  assert.ok(view.find({ text: /SRI-3 Write the docs/ }))
+  await view.press({ text: /2 done/ })
+  assert.ok(view.find({ text: /SRI-1 Scaffold/ }))
+  await view.press({ text: 'All' })
+  assert.ok(view.find({ text: /SRI-4 Wire the UI/ }))
+  await view.post('sf.changed', { ...snapshot, tickets: snapshot.tickets.filter((t) => t.status !== 'blocked') })
+  await view.press({ text: /1 ready/ })
+  await view.post('sf.changed', { ...snapshot, tickets: [], counts: { ...snapshot.counts, ready: 0 } })
+  assert.match(view.summary().join('\n'), /No ready tickets/)
+  await view.unmount()
+})
+
+test('decision panel: option buttons and typed answers go to sf answer; history shows', async () => {
+  const { h, sent } = host()
+  const view = await mount(panel, { host: h })
+  assert.match(view.summary().join('\n'), /Permission requested/)
+  await view.press({ text: '1. Yes' })
+  assert.deepEqual(sent.at(-1), { kind: 'answer', input: { id: 'SRI-2', answer: '1' } })
+  await view.type({ label: 'Answer' }, 'use sqlite', { submit: true })
+  assert.deepEqual(sent.at(-1), { kind: 'answer', input: { id: 'SRI-2', answer: 'use sqlite' } })
+  await view.type({ label: 'Answer' }, 'again')
+  await view.press({ text: 'Send answer' })
+  assert.deepEqual(sent.at(-1), { kind: 'answer', input: { id: 'SRI-2', answer: 'again' } })
+  const n = sent.length
+  await view.type({ label: 'Answer' }, '   ', { submit: true })
+  assert.equal(sent.length, n)
+  assert.ok(view.find({ text: /History \(5\)/ }))
+  await view.unmount()
+})
+
+test('projects: start, pause, resume and replan', async () => {
+  const { h, sent } = host(null)
+  const view = await mount(panel, { host: h })
+  assert.ok(view.find({ text: /running · stage 2 · run 2/ }))
+  await view.press({ text: 'Pause' })
+  assert.deepEqual(sent.at(-1), { kind: 'project', input: { id: 'p1', action: 'pause' } })
+  await view.press({ text: 'Resume' })
+  assert.deepEqual(sent.at(-1), { kind: 'project', input: { id: 'p2', action: 'resume' } })
+  await view.press({ text: 'Start project' })
+  assert.deepEqual(sent.at(-1), { kind: 'project', input: { id: 'p3', action: 'start' } })
+  await view.press({ text: 'Replan' })
+  assert.deepEqual(sent.at(-1), { kind: 'project', input: { id: 'p1', action: 'replan' } })
+  assert.equal(view.find({ text: 'Unplanned' }), null)
+  await view.post('sf.changed', { ...snapshot, projects: [] })
+  assert.equal(view.find({ text: /Projects/ }), null)
+  await view.unmount()
+})
+
+test('a waiting ticket without a captured question shows the generic callout', async () => {
+  const { h } = host()
+  const view = await mount(panel, { host: h })
+  await view.post('sf.changed', { ...snapshot, tickets: snapshot.tickets.map((t) => (t.id === 'SRI-2' ? { ...t, question: null, history: [] } : t)) })
+  assert.match(view.summary().join('\n'), /Agent is waiting for you/)
+  assert.equal(view.find({ text: /History/ }), null)
   await view.unmount()
 })

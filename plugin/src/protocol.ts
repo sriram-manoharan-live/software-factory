@@ -10,6 +10,10 @@ declare module 'orca' {
     'sf.act': { input: { id: string; prompt?: string }; output: { ok: boolean; message: string } }
     /** Start a ticket's workspace, agent and conductor. */
     'sf.start': { input: { id: string }; output: { ok: boolean; message: string } }
+    /** Answer what a waiting agent asked (option key or text). */
+    'sf.answer': { input: { id: string; answer: string }; output: { ok: boolean; message: string } }
+    /** Start, pause, resume or replan a project run. */
+    'sf.project': { input: { id: string; action: 'start' | 'pause' | 'resume' | 'replan' }; output: { ok: boolean; message: string } }
     /** Remove a done ticket's workspace. */
     'sf.close': { input: { id: string }; output: { ok: boolean; message: string } }
   }

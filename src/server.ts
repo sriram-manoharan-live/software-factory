@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { STAGE_IDS } from './config.ts'
-import { actOnTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
+import { pauseProject, replanProject, resumeProject, startProject } from './projectrun.ts'
+import { actOnTicket, answerTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { setSettings, settings, startSupervisorPane, type SupervisorStatus } from './supervisor.ts'
 
@@ -75,6 +76,11 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
       }
     }
   }
+  if (method === 'POST' && res === 'projects' && id && ['start', 'pause', 'resume', 'replan'].includes(verb)) {
+    cache.clear()
+    if (verb === 'replan') return { status: 200, body: replanProject(d, id) }
+    return { status: 200, body: verb === 'start' ? startProject(d, id) : verb === 'pause' ? pauseProject(d, id) : resumeProject(d, id) }
+  }
   if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {
     cache.clear()
     return { status: 200, body: { started: startReady(d, id) } }
@@ -84,6 +90,7 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
     if (verb === 'start') return { status: 200, body: startTicket(d, id, { force: body.force === true }) }
     if (verb === 'act') return { status: 200, body: actOnTicket(d, id, typeof body.prompt === 'string' ? body.prompt : undefined) }
     if (verb === 'close') return { status: 200, body: closeTicket(d, id) }
+    if (verb === 'answer') return { status: 200, body: answerTicket(d, id, String(body.answer ?? '')) }
   }
   return { status: 404, body: { error: `no route for ${method} ${path}`, stages: STAGE_IDS } }
 }

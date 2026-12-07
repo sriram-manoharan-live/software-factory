@@ -175,6 +175,16 @@ export class Orca {
     }))
   }
 
+  /** The agent's last message in a workspace (what it asked, when it stopped to ask). */
+  lastMessage(selector: string): string | null {
+    try {
+      const r = this.call<{ agents: { lastAssistantMessage?: string | null }[] }>(['agent', 'list', '--worktree', selector])
+      return r.agents.find((a) => a.lastAssistantMessage)?.lastAssistantMessage ?? null
+    } catch {
+      return null
+    }
+  }
+
   /** Live state of the agent running in a given terminal (or the only agent in the workspace). */
   agentState(selector: string, terminal?: string): OrcaAgent | null {
     const all = this.agents(selector)

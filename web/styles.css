@@ -67,6 +67,15 @@ main .sup { background: var(--panel); border: 1px solid var(--line); border-radi
 table.agents { border-collapse: collapse; width: 100%; margin-top: 4px; }
 table.agents td { padding: 3px 6px 3px 0; white-space: nowrap; }
 ul.events { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 3px; font-size: 13px; }
+.runstate { align-self: center; margin-right: 4px; }
+.decisions { border-color: var(--s-needs_input); }
+.dec-item { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.decision { margin-top: 8px; }
+.decision pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 12px; max-height: 220px; overflow: auto; margin: 6px 0; }
+.decision pre.clip { max-height: 110px; }
+.decision .answer { flex: 1; min-width: 160px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+h4 { margin: 14px 0 6px; }
+table.hist td { font-size: 12px; white-space: normal; vertical-align: top; }
 @media (max-width: 800px) {
   .shell { grid-template-columns: 1fr; }
   .projects { border-right: 0; border-bottom: 1px solid var(--line); }

@@ -1,6 +1,7 @@
 // Factory operations: the verbs behind `sf`, the Action Center API and the Orca plugin.
 import { join } from 'node:path'
 import { initialLaunch } from './agent.ts'
+import { answerInput, withHistory } from './question.ts'
 import type { FactoryConfig, StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import { bootstrapRepo, slugify } from './github.ts'
@@ -8,7 +9,7 @@ import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from '
 import type { Linear, LinearIssue, LinearProject } from './linear.ts'
 import { pathSelector, type Orca } from './orca.ts'
 import { contextPct, firstStage, STAGES, stageDef, stagePrompt } from './pipeline.ts'
-import type { ProjectRecord, Store, TicketRecord } from './state.ts'
+import type { HistoryEntry, ProjectRecord, Question, Store, TicketRecord } from './state.ts'
 import { sidebarName, STATUS_COLOR, statusFromLinear, type TicketStatus } from './status.ts'
 
 export interface Deps {
@@ -106,6 +107,9 @@ export interface TicketView {
   agentState: string | null
   model: string | null
   retries: number
+  question: Question | null
+  history: HistoryEntry[]
+  run: number
   prUrl: string | null
 }
 
@@ -116,6 +120,8 @@ export interface ProjectView {
   layout: Layout
   ready: string[]
   counts: Record<TicketStatus, number>
+  /** Current dependency stage of a running project (0-based), null when none/finished. */
+  level: number | null
 }
 
 /** Status of one ticket from Linear plus the factory's own record. */
@@ -168,6 +174,9 @@ export function projectView(d: Deps, projectId: string): ProjectView {
       agentState: rec?.agentState ?? null,
       model: rec?.launch?.model ?? null,
       retries: Object.values(rec?.retries ?? {}).reduce((a: number, b) => a + (b as number), 0),
+      question: rec?.question ?? null,
+      history: (rec?.history ?? []).slice(-60),
+      run: rec?.run ?? 0,
       prUrl: rec?.prUrl ?? null
     }
   })
@@ -175,7 +184,9 @@ export function projectView(d: Deps, projectId: string): ProjectView {
   for (const t of tickets) counts[t.status]++
   const isDone = (id: string) => ['done', 'closed'].includes(status[id])
   const isActive = (id: string) => ACTIVE.includes(status[id])
-  return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts }
+  const finished = (id: string) => ['done', 'closed'].includes(status[id])
+  const level = g.levels.findIndex((ids) => ids.some((id) => !finished(id)))
+  return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts, level: level === -1 ? null : level }
 }
 
 // ---------- tickets ----------
@@ -229,6 +240,9 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
     contextTokens: null,
     stageDoneThisTurn: false,
     prUrl: t?.prUrl ?? null,
+    history: t?.history ?? [],
+    question: null,
+    run: (t?.run ?? 0) + 1,
     launch: initialLaunch({ stage: t?.stage ?? null, launch: t?.launch, estimate: issue.estimate, labels: issue.labels }, d)
   }))
   const agentTerminal = d.orca.createTerminal(selector, `${identifier} agent`, `${sfCommand(d)} agent ${identifier}`, true)
@@ -243,7 +257,7 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
 export function reportStage(d: Deps, identifier: string, stage: StageId, outcome: 'done' | 'fail', note?: string, prUrl?: string): TicketRecord {
   stageDef(stage)
   const rec = d.store.updateTicket(identifier, (t) => ({
-    ...t,
+    ...withHistory(t, { at: d.store.now(), stage, event: outcome === 'done' ? 'done' : 'fail', model: t.stages[stage]?.model, note }),
     stages: {
       ...t.stages,
       [stage]: { ...t.stages[stage], status: outcome === 'done' ? 'done' : 'failed', finishedAt: d.store.now(), ...(note ? { note } : {}) }
@@ -269,6 +283,21 @@ export function actOnTicket(d: Deps, identifier: string, prompt?: string): { sta
   d.orca.focus(rec.agentTerminal)
   d.store.updateTicket(identifier, (t) => ({ ...t, status: t.status === 'failed' || t.status === 'needs_input' ? 'running' : t.status }))
   return { started: false, prompt: text }
+}
+
+/** Answer what a waiting agent asked: an option key is pressed, text is typed and submitted. */
+export function answerTicket(d: Deps, identifier: string, answer: string): TicketRecord {
+  const rec = d.store.getTicket(identifier)
+  if (!rec?.agentTerminal || !d.orca.terminalAlive(rec.agentTerminal)) throw new Error(`${identifier} has no live agent to answer`)
+  if (!answer.trim()) throw new Error('empty answer')
+  const input = answerInput(rec.question, answer)
+  d.orca.send(rec.agentTerminal, input.text, input.enter)
+  const label = rec.question?.options.find((o) => o.key === input.text)?.label
+  return d.store.updateTicket(identifier, (t) => ({
+    ...withHistory(t, { at: d.store.now(), stage: t.stage ?? null, event: 'answer', note: label ? `${input.text}. ${label}` : input.text.slice(0, 200) }),
+    question: null,
+    status: t.status === 'needs_input' ? 'running' : t.status
+  }))
 }
 
 export function closeTicket(d: Deps, identifier: string): TicketRecord {

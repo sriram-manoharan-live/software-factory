@@ -8,7 +8,8 @@ import { copilotGate, resolveThread, runAdversary, ticketThreads } from './revie
 import { setSettings, settings, startSupervisorPane, supervise, type SupervisorStatus } from './supervisor.ts'
 import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
-import { actOnTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
+import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
+import { actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { STATUS_ICON } from './status.ts'
@@ -52,6 +53,9 @@ Projects
   sf project create <name> [--description <text>]   Create a Linear project (needs API key)
   sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
   sf project link <local-id> <linearProjectId>   Move a factory-only project into Linear
+  sf project start|pause|resume <id>  Run the project stage by stage (supervisor starts each stage's tickets)
+  sf project replan <id>            Pause and open the planner to revise the remaining work
+  sf project run <id> [--json]      Run state and log
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
@@ -61,6 +65,8 @@ Tickets
   sf start <ID> [--force] [--project <id>]  Workspace + agent + conductor in Orca
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
+  sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
+  sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
   sf conduct <ID>                   Drive the ticket through the pipeline (runs in its Orca pane)
   sf agent <ID>                     Run the ticket's agent, relaunching on model/context switches
   sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
@@ -173,6 +179,26 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(json ? p : `created Linear project ${p.name} (${p.id}) ${p.url ?? ''}`)
         return 0
       }
+      if (sub === 'start' || sub === 'pause' || sub === 'resume') {
+        const id = need(rest[0], 'projectId')
+        const p = sub === 'start' ? startProject(d, id) : sub === 'pause' ? pauseProject(d, id) : resumeProject(d, id)
+        print(`${p.name}: ${runOf(p).state} (run ${runOf(p).runs})`)
+        return 0
+      }
+      if (sub === 'replan') {
+        const r = replanProject(d, need(rest[0], 'projectId'))
+        print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
+        return 0
+      }
+      if (sub === 'run') {
+        const p = d.store.getProject(need(rest[0], 'projectId'))
+        if (!p) throw new Error(`unknown project: ${rest[0]}`)
+        const run = runOf(p)
+        if (json) return print(run), 0
+        print(`${p.name}: ${run.state} · run ${run.runs}${run.level != null ? ` · stage ${run.level + 1}` : ''}`)
+        for (const e of run.log.slice(-15)) print(`  ${new Date(e.at).toISOString().slice(0, 19)} ${e.kind.padEnd(8)} ${e.message}`)
+        return 0
+      }
       if (sub === 'link') {
         const rec = linkProject(d, need(rest[0], 'local project id'), need(rest[1], 'Linear project id'))
         print(`linked ${rec.name} → Linear project ${rec.id}`)
@@ -243,6 +269,22 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       }
       const r = reportStage(d, id, stage, outcome, typeof flags.note === 'string' ? flags.note : undefined, typeof flags.pr === 'string' ? flags.pr : undefined)
       print(`${id} ${stage} ${outcome} (status ${r.status})`)
+      return 0
+    }
+
+    case 'answer': {
+      const id = need(sub, 'ticket id')
+      const r = answerTicket(d, id, need(rest.join(' ') || undefined, 'answer'))
+      print(`${id} ← ${r.history?.at(-1)?.note}`)
+      return 0
+    }
+
+    case 'history': {
+      const t = d.store.getTicket(need(sub, 'ticket id'))
+      if (!t) throw new Error(`unknown ticket: ${sub}`)
+      if (json) return print(t.history ?? []), 0
+      for (const h of t.history ?? []) print(`${new Date(h.at).toISOString().slice(0, 19)} run ${h.run} ${(h.stage ?? '-').padEnd(18)} ${h.event.padEnd(11)} ${h.model ?? ''}${h.note ? `  ${h.note}` : ''}`)
+      if (t.question) print(`waiting: ${t.question.prompt.split('\n')[0]}${t.question.options.length ? `  [${t.question.options.map((o) => `${o.key}=${o.label}`).join(', ')}]` : ''}`)
       return 0
     }
 

@@ -42,7 +42,7 @@ async function loadProjects() {
     ...state.projects.map((p) =>
       el('li', {}, el('button', { 'aria-current': p.id === state.current, on: { click: () => openProject(p.id) } },
         p.name,
-        el('div', { class: 'sub' }, `${p.phase} · ${p.active} active · ${p.done} done`, p.needsInput ? el('span', { style: 'color:var(--s-needs_input)' }, ` · ${p.needsInput} need input`) : null)))
+        el('div', { class: 'sub' }, `${p.run?.state && p.run.state !== 'idle' ? p.run.state : p.phase} · ${p.active} active · ${p.done} done`, p.needsInput ? el('span', { style: 'color:var(--s-needs_input)' }, ` · ${p.needsInput} need input`) : null)))
     )
   )
 }
@@ -76,11 +76,80 @@ function renderProject() {
         `${v.levels.length} stage${v.levels.length === 1 ? '' : 's'} · ${v.tickets.length} ticket${v.tickets.length === 1 ? '' : 's'}`
       ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
-      el('button', { class: 'btn primary', disabled: !v.ready.length, on: { click: async () => { const r = await call('POST', `/api/projects/${p.id}/start-ready`, {}); toast(`Started ${r.started.join(', ') || 'nothing'}`); refresh() } } }, `▶ Start ready (${v.ready.length})`),
+      ...runControls(p),
+      el('button', { class: 'btn', disabled: !v.ready.length, on: { click: async () => { const r = await call('POST', `/api/projects/${p.id}/start-ready`, {}); toast(`Started ${r.started.join(', ') || 'nothing'}`); refresh() } } }, `▶ Start ready (${v.ready.length})`),
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
   const stats = el('div', { class: 'stats' }, ...Object.entries(STATUS).filter(([k]) => k !== 'closed').map(([k, label]) =>
     el('div', { class: 'stat' }, el('span', { class: 'dot', style: `--c:${cssVar(k)}` }, label), el('b', {}, (v.counts[k] || 0) + (k === 'done' ? v.counts.closed || 0 : 0)))))
-  $('#main').replaceChildren(head, renderSupervisor(p.id), stats, renderGraph(v))
+  $('#main').replaceChildren(head, renderSupervisor(p.id), renderDecisions(v), stats, renderGraph(v), renderRunLog(p))
+}
+
+const RUN_COLOR = { idle: 'var(--s-blocked)', running: 'var(--s-running)', paused: 'var(--s-needs_input)', done: 'var(--s-done)' }
+
+async function projectAction(id, verb) {
+  try {
+    const r = await call('POST', `/api/projects/${encodeURIComponent(id)}/${verb}`, {})
+    toast(verb === 'replan' ? 'Planner opened in Orca; resume when the plan is updated' : `Project ${r.run?.state ?? verb}`)
+  } catch (e) { toast(e.message) }
+  refresh()
+  loadProjects()
+}
+
+function runControls(p) {
+  const run = p.run ?? { state: 'idle', runs: 0 }
+  const badge = el('span', { class: 'dot runstate', style: `--c:${RUN_COLOR[run.state]}` }, `${run.state}${run.runs ? ` · run ${run.runs}` : ''}${run.state === 'running' && run.level != null ? ` · stage ${run.level + 1}` : ''}`)
+  const b = (label, verb, primary) => el('button', { class: `btn${primary ? ' primary' : ''}`, on: { click: () => projectAction(p.id, verb) } }, label)
+  return [
+    badge,
+    run.state === 'running' ? b('⏸ Pause', 'pause') : run.state === 'paused' ? b('▶ Resume', 'resume', true) : b('▶ Start project', 'start', true),
+    b('↻ Replan', 'replan')
+  ]
+}
+
+function questionView(t, compact) {
+  const q = t.question
+  if (!q) return null
+  const text = el('input', { type: 'text', placeholder: 'Type an answer…', class: 'answer' })
+  const send = async (answer) => {
+    try { await call('POST', `/api/tickets/${t.id}/answer`, { answer }); toast(`${t.id}: answered`) } catch (e) { toast(e.message) }
+    refresh()
+  }
+  return el('div', { class: 'decision' },
+    el('div', { class: 'dq' }, el('b', {}, q.kind === 'permission' ? 'Permission requested' : q.kind === 'choice' ? 'Choose' : 'Question'), el('span', { class: 'muted' }, ` · ${fmtTime(q.at)}`)),
+    el('pre', { class: compact ? 'clip' : '' }, q.prompt),
+    q.options.length ? el('div', { class: 'row' }, ...q.options.map((o) => el('button', { class: `btn${o.key === '1' ? ' primary' : ''}`, on: { click: () => send(o.key) } }, `${o.key}. ${o.label}`))) : null,
+    el('div', { class: 'row' }, text, el('button', { class: 'btn', on: { click: () => text.value.trim() && send(text.value) } }, 'Send answer')))
+}
+
+function renderDecisions(v) {
+  const waiting = v.tickets.filter((t) => t.status === 'needs_input')
+  if (!waiting.length) return el('span')
+  return el('section', { class: 'sup decisions' }, el('b', {}, `Decisions needed (${waiting.length})`),
+    ...waiting.map((t) => el('div', { class: 'dec-item' }, el('div', {}, el('span', { class: 'dot', style: `--c:${cssVar('needs_input')}` }, `${t.id} `), t.title, t.stageLabel ? el('span', { class: 'muted' }, ` · ${t.stageLabel}`) : null),
+      questionView(t, true) ?? el('div', { class: 'muted' }, 'Waiting for the agent to show its question…'))))
+}
+
+function renderRunLog(p) {
+  const log = (p.run?.log ?? []).slice(-10).reverse()
+  if (!log.length) return el('span')
+  return el('section', { class: 'sup' }, el('b', {}, 'Project runs'),
+    el('ul', { class: 'events' }, ...log.map((e) => el('li', {}, el('span', { class: 'muted' }, `${new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} `), el('b', {}, e.kind), ` ${e.message}`))))
+}
+
+function renderHistory(t) {
+  const rows = [...t.history].reverse().slice(0, 40)
+  if (!rows.length) return null
+  const dur = (h, i, all) => {
+    if (h.event !== 'done' && h.event !== 'fail') return ''
+    const start = all.slice(i + 1).find((x) => x.stage === h.stage && x.event === 'start')
+    return start ? ` · ${Math.max(1, Math.round((h.at - start.at) / 60000))}m` : ''
+  }
+  return el('div', {}, el('h4', {}, 'History'),
+    el('table', { class: 'agents hist' }, el('tbody', {}, ...rows.map((h, i) => el('tr', {},
+      el('td', { class: 'muted' }, `${fmtTime(h.at)}`), el('td', { class: 'muted' }, `run ${h.run}`),
+      el('td', {}, h.stage ? (state.pipeline?.stages.find((s) => s.id === h.stage)?.label ?? h.stage) : '-'),
+      el('td', {}, el('span', { class: 'dot', style: `--c:${h.event === 'done' ? 'var(--s-done)' : h.event === 'fail' ? 'var(--s-failed)' : h.event === 'needs-input' ? 'var(--s-needs_input)' : h.event === 'start' ? 'var(--s-running)' : 'var(--s-ready)'}` }, h.event + dur(h, i, rows))),
+      el('td', { class: 'muted' }, [h.model?.replace('claude-', ''), h.note].filter(Boolean).join(' · ').slice(0, 120)))))))
 }
 
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -129,7 +198,8 @@ function renderGraph(v) {
   const svg = el('svg:svg', { width: L.width, height: L.height + 20, viewBox: `0 -20 ${L.width} ${L.height + 20}`, role: 'img', 'aria-label': 'Ticket dependency tree' })
   v.levels.forEach((ids, i) => {
     const first = L.nodes[ids[0]]
-    svg.append(el('svg:text', { x: first.x, y: -4, class: 'sub', fill: 'currentColor', 'font-size': 11, opacity: 0.6 }, `STAGE ${i + 1} · ${ids.length} parallel`))
+    const cur = v.level === i && v.project.run?.state === 'running'
+    svg.append(el('svg:text', { x: first.x, y: -4, class: 'sub', fill: cur ? 'var(--s-running)' : 'currentColor', 'font-size': 11, opacity: cur ? 1 : 0.6, 'font-weight': cur ? 700 : 400 }, `${cur ? '▶ ' : ''}STAGE ${i + 1} · ${ids.length} parallel${v.level !== null && i < v.level ? ' · done' : ''}`))
   })
   for (const e of L.edges) {
     const hot = v.tickets.find((t) => t.id === e.from)?.status === 'done'
@@ -187,6 +257,7 @@ function renderDrawer(id) {
     el('div', { class: 'muted', style: 'margin-top:8px' }, `Blocked by: ${t.blockedBy.join(', ') || 'nothing'} · Blocks: ${t.blocks.join(', ') || 'nothing'}`),
     t.hasTerminal ? el('div', { class: 'muted', style: 'margin-top:4px' }, `Agent: ${t.agentState ?? 'starting'} · ${(t.model ?? '?').replace('claude-', '')}${t.retries ? ` · ${t.retries} automatic retries` : ''}`) : null,
     pct === null ? null : el('div', { style: 'margin-top:10px' }, `Context ${pct}%${pct >= 60 ? ' — compaction due at next stage' : ''}`, el('div', { class: `meter${pct >= 80 ? ' hot' : pct >= 60 ? ' warn' : ''}` }, el('i', { style: `width:${pct}%` }))),
+    questionView(t, false),
     el('ol', { class: 'stages' }, ...t.stages.map((s) => {
       const model = state.pipeline?.stages.find((x) => x.id === s.id)?.model
       return el('li', { class: s.status }, el('span', { class: 'dot', style: `--c:${s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)'}` }), s.label, el('span', { class: 'muted' }, model ? ` · ${model.replace('claude-', '')}` : ''))
@@ -198,7 +269,8 @@ function renderDrawer(id) {
         refresh()
       } } }, t.hasTerminal ? '⚡ Send to agent' : '▶ Start'),
       el('button', { class: 'btn', disabled: !t.hasTerminal, on: { click: async () => { await call('POST', `/api/tickets/${t.id}/act`, { prompt: '/compact' }); toast('Compacting') } } }, 'Compact'),
-      t.status === 'done' && t.hasWorkspace ? el('button', { class: 'btn', on: { click: () => quickAction(t) } }, 'Close workspace') : null)
+      t.status === 'done' && t.hasWorkspace ? el('button', { class: 'btn', on: { click: () => quickAction(t) } }, 'Close workspace') : null),
+    renderHistory(t)
   )
   renderProject()
 }

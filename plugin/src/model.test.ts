@@ -69,3 +69,19 @@ test('expandHome', () => {
   assert.equal(expandHome('~/x', '/h'), '/h/x')
   assert.equal(expandHome('/abs', '/h'), '/abs')
 })
+
+test('projects and decisions in the snapshot', () => {
+  assert.deepEqual(snapshot.projects.map((p) => [p.name, p.state, p.stage, p.planned, p.last]), [
+    ['Demo App', 'running', 1, true, 'stage 2 of 3: SRI-3'],
+    ['Paused App', 'paused', 0, true, null],
+    ['Fresh App', 'idle', null, true, null],
+    ['Unplanned', 'idle', null, false, null]
+  ])
+  const api = snapshot.tickets[0]
+  assert.equal(api.question!.kind, 'permission')
+  assert.equal(api.history[0].event, 'fail', 'newest first')
+  assert.equal(api.run, 2)
+  assert.equal(snapshot.tickets[1].run, 0)
+  const first = transitions({}, snapshot)[0]
+  assert.equal(first.body, 'npm test && git push (Implement)')
+})

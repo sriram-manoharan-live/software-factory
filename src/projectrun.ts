@@ -1,0 +1,76 @@
+// Project runs: "Start project" lets the supervisor work through the dependency tree one stage
+// (level) at a time; when a stage's tickets are all finished it moves on to the next, and the run
+// ends when every ticket is done. Pause holds new tickets and new ticket stages; replan pauses the
+// run and opens the planner to revise the remaining work.
+import { pathSelector } from './orca.ts'
+import { shq, type Deps, type ProjectView } from './factory.ts'
+import type { ProjectRecord, ProjectRun, RunLogEntry } from './state.ts'
+
+export function runOf(p: ProjectRecord): ProjectRun {
+  return p.run ?? { state: 'idle', runs: 0, log: [] }
+}
+
+function update(d: Deps, id: string, fn: (run: ProjectRun, p: ProjectRecord) => ProjectRun, log: Omit<RunLogEntry, 'at'>): ProjectRecord {
+  return d.store.updateProject(id, (p) => {
+    const next = fn(runOf(p), p)
+    return { ...p, run: { ...next, log: [...next.log, { at: d.store.now(), ...log }].slice(-200) } }
+  })
+}
+
+function must(d: Deps, id: string): ProjectRecord {
+  const p = d.store.getProject(id)
+  if (!p) throw new Error(`unknown project: ${id}`)
+  return p
+}
+
+export function startProject(d: Deps, id: string): ProjectRecord {
+  const p = must(d, id)
+  if (p.phase !== 'planned') throw new Error(`${p.name} has no plan yet; plan it first (sf project replan ${id})`)
+  if (runOf(p).state === 'running') throw new Error(`${p.name} is already running`)
+  const runs = runOf(p).runs + 1
+  return update(d, id, (r) => ({ ...r, state: 'running', runs, startedAt: d.store.now(), finishedAt: undefined, level: null }), { kind: 'started', message: `run ${runs} started` })
+}
+
+export function pauseProject(d: Deps, id: string, why = 'paused'): ProjectRecord {
+  if (runOf(must(d, id)).state !== 'running') throw new Error(`${id} is not running`)
+  return update(d, id, (r) => ({ ...r, state: 'paused' }), { kind: 'paused', message: why })
+}
+
+export function resumeProject(d: Deps, id: string): ProjectRecord {
+  const state = runOf(must(d, id)).state
+  if (state !== 'paused') throw new Error(`${id} is ${state}, not paused`)
+  return update(d, id, (r) => ({ ...r, state: 'running' }), { kind: 'resumed', message: 'resumed' })
+}
+
+/** Pause (if running) and open the planner in replan mode in the project's repo. */
+export function replanProject(d: Deps, id: string): { project: ProjectRecord; terminal: string } {
+  const p = must(d, id)
+  if (!p.localPath) throw new Error(`${p.name} has no local repo`)
+  if (runOf(p).state === 'running') pauseProject(d, id, 'paused for replanning')
+  const project = update(d, id, (r) => r, { kind: 'replan', message: 'planner opened to revise the remaining work' })
+  const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${id} replan`)}`
+  return { project, terminal: d.orca.createTerminal(pathSelector(p.localPath), `Replan: ${p.name}`, cmd, true) }
+}
+
+export function projectPaused(d: Deps, id: string): boolean {
+  return d.store.getProject(id)?.run?.state === 'paused'
+}
+
+/**
+ * Advance a running project from its view: record stage changes, finish the run when everything
+ * is done, and return the tickets to start now (ready ones in the current stage).
+ */
+export function advance(d: Deps, view: ProjectView): string[] {
+  const id = view.project.id
+  const level = view.level
+  const run = runOf(must(d, id))
+  if (level === null) {
+    update(d, id, (r) => ({ ...r, state: 'done', finishedAt: d.store.now(), level: null }), { kind: 'finished', message: `run ${run.runs} finished: all ${view.tickets.length} tickets done` })
+    return []
+  }
+  if (run.level !== level) {
+    update(d, id, (r) => ({ ...r, level }), { kind: 'stage', message: `stage ${level + 1} of ${view.levels.length}: ${view.levels[level].join(', ')}` })
+  }
+  return view.ready.filter((t) => view.levels[level].includes(t))
+}
+

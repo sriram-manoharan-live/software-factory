@@ -1,6 +1,6 @@
 ---
 name: sf-plan-project
-description: Software Factory planner. Use when invoked as `/sf-plan-project <linearProjectId>` (the factory launches it when a Linear project starts) or when asked to plan a Linear project into dependent tickets. Reads the project, plans with the advisor, writes a plan JSON, and applies it to Linear with `sf plan apply`.
+description: Software Factory planner. Use when invoked as `/sf-plan-project <linearProjectId>` (the factory launches it when a Linear project starts), as `/sf-plan-project <linearProjectId> replan` (Replan in the Action Center or plugin), or when asked to plan or replan a Linear project into dependent tickets. Reads the project, plans with the advisor, writes a plan JSON, and applies it to Linear with `sf plan apply`.
 ---
 
 # Plan a Linear project into a dependency tree of tickets
@@ -58,3 +58,19 @@ sf graph <projectId>
 
 Commit `.sf/plan.json` to main and push. Finish by showing the user the stage-by-stage graph
 and telling them to start tickets from the Action Center (`sf serve`) or `sf ready <id> --start`.
+
+## Replan mode (`/sf-plan-project <projectId> replan`)
+
+The project run is paused while you work; running tickets finish their current stage and wait.
+
+1. Read the current state: `sf graph <projectId>` (stages, status per ticket), `sf project run <projectId>`,
+   and for tickets that matter `sf history <ID>` and `orca linear issue <ID> --comments --json`.
+2. Ask the user what should change if they did not say (scope added or dropped, priorities, a
+   failing approach). Recommend an answer for each question.
+3. Never touch tickets that are done or running. You may:
+   - add tickets (new, unique `key`s — never reuse a key from an earlier plan),
+   - make new tickets depend on existing ones by identifier (`"dependsOn": ["SRI-12"]`),
+   - cancel tickets that have not started (`"cancel": ["SRI-14"]`).
+4. Write `.sf/replan-<n>.json` (same schema as a plan, plus optional `cancel`), then run
+   `sf plan validate` and `sf plan apply` on it, and show `sf graph <projectId>`.
+5. Resume the run: `sf project resume <projectId>`. The supervisor picks up from the current stage.
