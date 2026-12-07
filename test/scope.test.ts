@@ -70,3 +70,37 @@ test('cli: sf project scope / scope-post / plan', async () => {
   assert.match(out.at(-1)!, /^planner opened in Orca terminal term_\d+$/)
   await assert.rejects(run('project', 'scope-post', 'p1'), /missing scope.md/)
 })
+
+test('folder-trust prompt: Enter only on "Yes", otherwise move down; supervisor answers helper terminals', async () => {
+  const { trustKey, acceptTrust } = await import('../src/conductor.ts')
+  const { superviseTick } = await import('../src/supervisor.ts')
+  const { replanProject } = await import('../src/projectrun.ts')
+  const noDefault = [' ⚠ This folder pre-approves 12 tool permissions', ' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm'].join('\n')
+  const yesSelected = [' ⚠ This folder pre-approves 12 tool permissions', '   No, exit', ' ❯ Yes, I trust this folder'].join('\n')
+  assert.equal(trustKey(noDefault), '\x1b[B', 'never confirm "No, exit"')
+  assert.equal(trustKey(yesSelected), '\r')
+  assert.equal(trustKey('❯ 1. Yes, I trust this folder\n  2. No, exit'), '\r')
+  assert.equal(trustKey('Yes, I trust this folder (no cursor drawn)'), '\x1b[B')
+  assert.equal(trustKey('normal screen'), null)
+
+  const d = seeded()
+  const scope = startScoping(d, 'p1')
+  const plan = startPlanning(d, 'p1')
+  const p = d.store.getProject('p1')!
+  p.localPath = p.localPath ?? '/x'
+  const replan = replanProject(d, 'p1').terminal
+  assert.deepEqual(d.store.getProject('p1')!.helperTerminals, [scope, plan, replan])
+  // a dead helper is skipped; a live one on the prompt gets its key; no prompt → nothing
+  d.world.terminals[scope].screen = noDefault
+  d.world.terminals[plan].screen = yesSelected
+  d.world.terminals[replan].alive = false
+  const r = superviseTick(d, { now: () => 1, readRateLimit: () => null, readApiError: () => null, pidAlive: () => true })
+  assert.deepEqual(d.world.sentTo(scope).at(-1), '\x1b[B')
+  assert.deepEqual(d.world.sentTo(plan).at(-1), '\r')
+  assert.deepEqual(r.events.filter((e) => e.kind === 'trusted-folder').map((e) => e.message.split(' in ')[1]), [scope, plan])
+  d.world.terminals[scope].screen = 'working…'
+  assert.equal(acceptTrust(d, scope), false)
+  // the helper list keeps the last 10
+  for (let i = 0; i < 12; i++) startPlanning(d, 'p1')
+  assert.equal(d.store.getProject('p1')!.helperTerminals!.length, 10)
+})
