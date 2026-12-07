@@ -397,14 +397,14 @@ test('agent loop: launches on the requested model and relaunches on each new seq
   }, (l) => logs.push(l))
   assert.equal(n, 2)
   assert.deepEqual(runs, [
-    ['claude', '--model', 'claude-opus-5-5', '--permission-mode', 'acceptEdits', '75'],
-    ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'acceptEdits', '--continue', '75']
+    ['claude', '--model', 'claude-opus-5-5', '--permission-mode', 'auto', '75'],
+    ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'auto', '--continue', '75']
   ])
   assert.match(logs[0], /launching claude on claude-opus-5-5 \(fresh context\)/)
   assert.match(logs[1], /claude-sonnet-5-5 \(continuing conversation\)/)
   assert.equal(d.store.getTicket('SRI-1')!.agentSeq, 2)
   assert.equal(agentLoop(d, 'SRI-404', () => 0, () => {}), 0)
-  assert.deepEqual(claudeArgs(d, { model: 'm', resume: true, seq: 1 }), ['--model', 'm', '--permission-mode', 'acceptEdits', '--continue'])
+  assert.deepEqual(claudeArgs(d, { model: 'm', resume: true, seq: 1 }), ['--model', 'm', '--permission-mode', 'auto', '--continue'])
   assert.deepEqual(initialLaunch({ stage: null, estimate: 9 }, d), { model: 'claude-opus-5-5', resume: false, seq: 1 })
   assert.deepEqual(initialLaunch({ stage: 'implement', estimate: 1 }, d), { model: 'claude-sonnet-5-5', resume: true, seq: 1 })
 })

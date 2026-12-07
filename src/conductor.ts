@@ -137,6 +137,8 @@ export interface TickResult {
   rec: TicketRecord
   actions: Action[]
   finished: boolean
+  /** A new stage was due but the supervisor is pausing for usage limits. */
+  held?: boolean
 }
 
 /** Observe the agent, decide, and apply. turnSeen is tracked by the caller across ticks. */
@@ -195,7 +197,7 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     }
   }
   if (actions.length) syncSidebar(d, rec)
-  return { rec, actions, finished, turnSeen: nextSeen }
+  return { rec, actions, finished, held, turnSeen: nextSeen }
 }
 
 export interface ConductOptions extends TickOptions {
@@ -226,6 +228,7 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
   }
   if (d.store.getTicket(identifier)) d.store.updateTicket(identifier, (t) => ({ ...t, conductorPid: me }))
   let turnSeen = false
+  let wasHeld = false
   for (let i = 0; opts.maxTicks === undefined || i < opts.maxTicks; i++) {
     const rec = d.store.getTicket(identifier)
     if (!rec || rec.status === 'done' || rec.status === 'closed') return rec?.status ?? 'closed'
@@ -236,6 +239,9 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
     const resumed = i === 0 ? resumeInterrupted(d, identifier, opts) : null
     if (resumed) opts.log(`${identifier}: resumed interrupted stage → ${resumed}`)
     const r = conductTick(d, identifier, turnSeen, opts)
+    if (r.held && !wasHeld) opts.log(`${identifier}: next stage waiting — supervisor paused for usage limits`)
+    if (!r.held && wasHeld && r.actions.length) opts.log(`${identifier}: supervisor resumed; continuing`)
+    wasHeld = r.held === true
     turnSeen = r.turnSeen
     for (const a of r.actions) opts.log(`${identifier}: ${describe(a)}`)
     if (r.finished) {

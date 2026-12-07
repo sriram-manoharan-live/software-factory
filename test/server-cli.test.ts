@@ -281,7 +281,7 @@ test('cli: every verb end to end against the fake world', async () => {
   const spawned: string[] = []
   d.store.updateTicket('SRI-101', (t) => ({ ...t, launch: { model: 'claude-opus-5-5', resume: false, seq: 7 } }))
   await runCli(['agent', 'SRI-101'], d, io, { listen: () => {}, spawn: (c, a) => (spawned.push([c, ...a].join(' ')), 0) })
-  assert.deepEqual(spawned, ['claude --model claude-opus-5-5 --permission-mode acceptEdits'])
+  assert.deepEqual(spawned, ['claude --model claude-opus-5-5 --permission-mode auto'])
   assert.equal(last(), 'SRI-101: agent exited after 1 launch')
   await runCli(['agent', 'SRI-404'], d, io, noListen)
   assert.equal(last(), 'SRI-404: agent exited after 0 launches')

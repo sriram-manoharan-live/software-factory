@@ -162,6 +162,16 @@ test('supervisor pauses on usage and rate limits, and holds conductors', () => {
   d.world.agents.push({ state: 'done', worktreeId: `repo-1::${d.world.wtRoot}/sri-1`, terminalHandle: rec.agentTerminal!, sessionId: 's' })
   assert.deepEqual(conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} }).actions, [])
   assert.equal(d.store.getTicket('SRI-1')!.stage, 'plan')
+  const clogs: string[] = []
+  conduct(d, 'SRI-1', { log: (l) => clogs.push(l), sleep: () => {}, maxTicks: 2, readTokens: () => null, readBackground: () => [], pidAlive: () => false })
+  assert.deepEqual(clogs, ['SRI-1: next stage waiting — supervisor paused for usage limits'])
+  clogs.length = 0
+  let flip = 0
+  conduct(d, 'SRI-1', { log: (l) => clogs.push(l), sleep: () => { if (++flip === 1) d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor')!, paused: false }) }, maxTicks: 2, readTokens: () => null, readBackground: () => [], pidAlive: () => false })
+  assert.equal(clogs[0], 'SRI-1: next stage waiting — supervisor paused for usage limits')
+  assert.ok(clogs.includes('SRI-1: supervisor resumed; continuing'))
+  d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor')!, paused: true })
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'plan', stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }))
 
   now += 1000
   r = superviseTick(d, { now: () => now, readRateLimit: noRate })

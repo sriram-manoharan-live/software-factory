@@ -94,7 +94,9 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     },
     github: { owner: '', visibility: 'private' },
     orca: { bin: 'orca', projectsRoot: join(homedir(), 'orca', 'projects') },
-    agent: { command: 'claude', permissionMode: 'acceptEdits', autoCompactPct: 75 },
+    // auto: Claude's safety check approves routine actions and still asks before risky ones, so a red
+    // ticket means a real decision. Use 'acceptEdits' to be asked about every shell command.
+    agent: { command: 'claude', permissionMode: 'auto', autoCompactPct: 75 },
     models: {
       default: 'claude-sonnet-5-5',
       plan: 'claude-opus-5-5',
