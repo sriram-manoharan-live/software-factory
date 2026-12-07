@@ -127,6 +127,8 @@ function runControls(p) {
   const run = p.run ?? { state: 'idle', runs: 0 }
   const badge = el('span', { class: 'dot runstate', style: `--c:${RUN_COLOR[run.state]}` }, `${run.state}${run.runs ? ` · run ${run.runs}` : ''}${run.state === 'running' && run.level != null ? ` · stage ${run.level + 1}` : ''}`)
   const b = (label, verb, primary) => el('button', { class: `btn${primary ? ' primary' : ''}`, on: { click: () => projectAction(p.id, verb) } }, label)
+  // A finished project: Replan is the main action; Redo runs it again without resetting tickets.
+  if (run.state === 'done') return [badge, b('↻ Replan', 'replan', true), b('▶ Redo project', 'start')]
   return [
     badge,
     run.state === 'running' ? b('⏸ Pause', 'pause') : run.state === 'paused' ? b('▶ Resume', 'resume', true) : b('▶ Start project', 'start', true),

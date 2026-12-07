@@ -225,7 +225,7 @@ stateDiagram-v2
   running --> failed: sf stage … fail
   failed --> running: supervisor retry (≤ maxRetries) or your prompt
   running --> done: last stage done → Linear Done
-  done --> closed: sf close (workspace removed)
+  done --> closed: all work on GitHub → workspace removed automatically (or sf close)
   closed --> [*]
 ```
 
@@ -253,7 +253,7 @@ stateDiagram-v2
   paused --> running: Resume
   running --> running: stage N finished, stage N+1 started
   running --> done: every ticket done
-  done --> running: Start project (next run)
+  done --> running: Redo project (next run; Replan is the main action once done)
 ```
 
 ## 7. Supervisor

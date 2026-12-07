@@ -57,8 +57,11 @@ export interface FactoryConfig {
     /** Stages that always start from a cleared context (fresh eyes). */
     clearBefore: StageId[]
   }
-  /** questionGraceMs: how long a turn must stay ended (without the stage reported) before it counts as a question. */
-  pipeline: { autoMerge: boolean; autoStartReady: boolean; pollMs: number; questionGraceMs: number }
+  /**
+   * questionGraceMs: how long a turn must stay ended (without the stage reported) before it counts as a question.
+   * autoClose: when a ticket finishes, close its agent pane and remove its workspace if all of its work is on GitHub.
+   */
+  pipeline: { autoMerge: boolean; autoStartReady: boolean; autoClose: boolean; pollMs: number; questionGraceMs: number }
   supervisor: {
     /** Most agents running at once across all projects (Action Center can override it live). */
     maxAgents: number
@@ -140,7 +143,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, pollMs: 3000, questionGraceMs: 20_000 },
+    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000 },
     supervisor: {
       maxAgents: 3,
       tickMs: 30_000,

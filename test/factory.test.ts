@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { agentReady, conduct, conductTick, decide, describe, enterStage, pendingInput, resumeInterrupted, waitFor } from '../src/conductor.ts'
 import { agentLoop, initialLaunch } from '../src/agent.ts'
 import { providerArgs } from '../src/providers.ts'
-import { actOnTicket, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus } from '../src/factory.ts'
+import { actOnTicket, autoCloseTicket, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus, workspacePushed } from '../src/factory.ts'
 import { STAGE_IDS } from '../src/config.ts'
 import type { TicketRecord } from '../src/state.ts'
 import { makeDeps } from './fake.ts'
@@ -187,6 +187,102 @@ test('tickets: report stage, act, QA report, close', () => {
   assert.equal(d.world.worktrees['/wt/sri-1'], undefined)
   d.store.upsertTicket('SRI-77', () => ({ identifier: 'SRI-77', projectId: 'p1', title: 'x', stages: {}, status: 'done' }))
   assert.equal(closeTicket(d, 'SRI-77').status, 'closed')
+})
+
+/** Script the fake git/gh answers for a ticket workspace: tree state, HEAD, PR head, base branch. */
+function gitWorld(d: ReturnType<typeof seeded>, o: { dirty?: boolean; statusFails?: boolean; head?: string; prHead?: string | null; fetchOk?: boolean; onBase?: boolean; rmFails?: boolean }) {
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+  const no = { code: 1, stdout: '', stderr: 'no' }
+  d.world.fail = (c) => {
+    if (c.cmd === 'git' && c.args[0] === 'status') return o.statusFails ? no : ok(o.dirty ? ' M greet.js\n' : '')
+    if (c.cmd === 'git' && c.args[0] === 'rev-parse') return ok(`${o.head ?? 'abc'}\n`)
+    if (c.cmd === 'gh' && c.args[0] === 'pr') return o.prHead === null ? no : ok(JSON.stringify({ headRefOid: o.prHead ?? 'abc' }))
+    if (c.cmd === 'git' && c.args[0] === 'fetch') return o.fetchOk === false ? no : ok()
+    if (c.cmd === 'git' && c.args[0] === 'merge-base') return o.onBase ? ok() : no
+    if (c.cmd === 'orca' && c.args[0] === 'worktree' && c.args[1] === 'rm' && o.rmFails) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'busy', message: 'worktree busy' } }), stderr: 'worktree busy' }
+    if (c.cmd === 'orca' && c.args[0] === 'terminal' && c.args[1] === 'close' && o.rmFails) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'terminal_not_found', message: 'gone' } }), stderr: 'gone' }
+    return null
+  }
+}
+
+test('workspacePushed: clean tree whose HEAD is the PR head or on the base branch', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  startTicket(d, 'SRI-1')
+  const rec = d.store.updateTicket('SRI-1', (t) => ({ ...t, prUrl: 'https://github.com/octo/demo-app/pull/7' }))
+  gitWorld(d, {})
+  assert.equal(workspacePushed(d, rec), true, 'HEAD is the PR head (merged or open)')
+  gitWorld(d, { dirty: true })
+  assert.equal(workspacePushed(d, rec), false, 'uncommitted changes')
+  gitWorld(d, { statusFails: true })
+  assert.equal(workspacePushed(d, rec), false, 'git status failed')
+  gitWorld(d, { head: '' })
+  assert.equal(workspacePushed(d, rec), false, 'no HEAD')
+  gitWorld(d, { prHead: 'old', onBase: true })
+  assert.equal(workspacePushed(d, rec), true, 'HEAD already on main')
+  gitWorld(d, { prHead: null, onBase: false })
+  assert.equal(workspacePushed(d, rec), false, 'local commits not on GitHub')
+  gitWorld(d, { prHead: 'old', fetchOk: false, onBase: true })
+  assert.equal(workspacePushed(d, rec), false, 'cannot reach GitHub')
+  gitWorld(d, { onBase: true })
+  assert.equal(workspacePushed(d, { ...rec, prUrl: null }), true, 'no PR: on main')
+  assert.equal(workspacePushed(d, { ...rec, projectId: 'nope' }), true, 'no repo: on main')
+  assert.equal(workspacePushed(d, { ...rec, worktreePath: undefined }), false, 'no workspace')
+})
+
+test('autoCloseTicket: removes a pushed workspace, keeps one with unpushed work', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  assert.equal(autoCloseTicket(d, 'SRI-404'), 'kept')
+  const started = startTicket(d, 'SRI-1')
+  assert.equal(autoCloseTicket(d, 'SRI-1'), 'kept', 'not done yet')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done', prUrl: 'https://github.com/octo/demo-app/pull/7' }))
+
+  // Unpushed: the agent pane closes, the workspace stays, the history says why.
+  gitWorld(d, { dirty: true })
+  assert.equal(autoCloseTicket(d, 'SRI-1'), 'kept')
+  let t = d.store.getTicket('SRI-1')!
+  assert.equal(t.status, 'done')
+  assert.equal(t.agentTerminal, undefined)
+  assert.equal(d.world.terminals[started.agentTerminal!].alive, false)
+  assert.ok(d.world.worktrees['/wt/sri-1'])
+  assert.match(t.history!.at(-1)!.note!, /workspace kept: it has work that is not on GitHub/)
+
+  // Removal refused by Orca: the ticket goes back to done and the workspace stays.
+  d.store.updateTicket('SRI-1', (r) => ({ ...r, agentTerminal: started.agentTerminal }))
+  gitWorld(d, { rmFails: true })
+  assert.equal(autoCloseTicket(d, 'SRI-1'), 'kept')
+  t = d.store.getTicket('SRI-1')!
+  assert.equal(t.status, 'done')
+  assert.match(t.history!.at(-1)!.note!, /could not remove it \(.*worktree busy/)
+
+  // Pushed: closed, workspace removed.
+  gitWorld(d, {})
+  assert.equal(autoCloseTicket(d, 'SRI-1'), 'removed')
+  t = d.store.getTicket('SRI-1')!
+  assert.equal(t.status, 'closed')
+  assert.equal(d.world.worktrees['/wt/sri-1'], undefined)
+  assert.equal(t.history!.at(-1)!.note, 'workspace removed: all work is on GitHub')
+
+  // No workspace at all: nothing to remove.
+  d.store.upsertTicket('SRI-77', () => ({ identifier: 'SRI-77', projectId: 'p1', title: 'x', stages: {}, status: 'done' }))
+  assert.equal(autoCloseTicket(d, 'SRI-77'), 'kept')
+  assert.equal(d.store.getTicket('SRI-77')!.history!.at(-1)!.note, 'agent pane closed')
+})
+
+test('conductor auto-closes a finished ticket: removed when pushed, kept (and said so) when not', () => {
+  for (const pushed of [true, false]) {
+    const d = seeded({ pipeline: { autoMerge: false, autoStartReady: false, autoClose: true, pollMs: 0, questionGraceMs: 20_000 } })
+    bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+    const rec = startTicket(d, 'SRI-1')
+    d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'qa', stageDoneThisTurn: true, stages: { ...t.stages, qa: { status: 'done' } } }))
+    d.world.agents.push({ state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: rec.agentTerminal!, sessionId: 's' })
+    gitWorld(d, { dirty: !pushed, onBase: true })
+    const logs: string[] = []
+    assert.equal(conduct(d, 'SRI-1', { log: (l) => logs.push(l), sleep: () => {} }), pushed ? 'closed' : 'done')
+    assert.equal(Boolean(d.world.worktrees['/wt/sri-1']), !pushed)
+    assert.equal(logs.some((l) => l.includes('workspace kept')), !pushed)
+  }
 })
 
 test('sidebar sync: review column, closed and unbound tickets are skipped', () => {

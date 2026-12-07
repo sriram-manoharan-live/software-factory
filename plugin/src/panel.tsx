@@ -229,14 +229,20 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
                 <Button size="sm" icon="play" tone="accent" variant="solid" onPress={() => projectAction(p, 'resume')}>
                   Resume
                 </Button>
-              ) : (
+              ) : p.state === 'done' ? null : (
                 <Button size="sm" icon="play" tone="accent" variant="solid" onPress={() => projectAction(p, 'start')}>
                   Start project
                 </Button>
               )}
-              <Button size="sm" icon="refresh" variant="outline" onPress={() => projectAction(p, 'replan')}>
+              {/* A finished project: Replan is the main action; Redo runs it again without resetting tickets. */}
+              <Button size="sm" icon="refresh" {...(p.state === 'done' ? { tone: 'accent', variant: 'solid' } : { variant: 'outline' })} onPress={() => projectAction(p, 'replan')}>
                 Replan
               </Button>
+              {p.state === 'done' ? (
+                <Button size="sm" icon="play" variant="outline" onPress={() => projectAction(p, 'start')}>
+                  Redo project
+                </Button>
+              ) : null}
             </Row>
           </Stack>
         ))}

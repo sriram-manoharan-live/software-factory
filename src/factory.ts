@@ -314,6 +314,58 @@ export function closeTicket(d: Deps, identifier: string): TicketRecord {
   return d.store.updateTicket(identifier, (t) => ({ ...t, status: 'closed', agentTerminal: undefined, conductorTerminal: undefined }))
 }
 
+/**
+ * Whether all of a ticket's work is on GitHub: its workspace has no uncommitted changes and its
+ * HEAD is the head of its PR (merged or open) or is already on the base branch.
+ */
+export function workspacePushed(d: Deps, rec: TicketRecord): boolean {
+  const cwd = rec.worktreePath
+  if (!cwd) return false
+  const git = (args: string[]) => d.run('git', args, { cwd })
+  const status = git(['status', '--porcelain'])
+  if (status.code !== 0 || status.stdout.trim()) return false
+  const head = git(['rev-parse', 'HEAD']).stdout.trim()
+  if (!head) return false
+  const repo = d.store.getProject(rec.projectId)?.repo
+  if (repo && rec.prUrl) {
+    const pr = d.run('gh', ['pr', 'view', rec.prUrl, '-R', repo, '--json', 'headRefOid'])
+    if (pr.code === 0 && (JSON.parse(pr.stdout) as { headRefOid?: string }).headRefOid === head) return true
+  }
+  const base = d.cfg.github.baseBranch
+  return git(['fetch', '--quiet', 'origin', base]).code === 0 && git(['merge-base', '--is-ancestor', head, `origin/${base}`]).code === 0
+}
+
+/**
+ * Tidy up after a ticket finishes: close its agent pane, and remove its workspace when all of its
+ * work is on GitHub. Otherwise the workspace is kept (and noted in the history) so nothing is lost;
+ * `sf close` removes it by hand. The ticket is marked closed before the workspace goes, because
+ * removing the workspace also ends the conductor that calls this.
+ */
+export function autoCloseTicket(d: Deps, identifier: string): 'removed' | 'kept' {
+  const rec = d.store.getTicket(identifier)
+  if (!rec || rec.status !== 'done') return 'kept'
+  if (rec.agentTerminal) {
+    try {
+      d.orca.closeTerminal(rec.agentTerminal)
+    } catch {
+      // already gone
+    }
+  }
+  const note = (t: TicketRecord, text: string) => withHistory(t, { at: d.store.now(), stage: t.stage ?? null, event: 'close', note: text })
+  if (!rec.worktreeSelector || !workspacePushed(d, rec)) {
+    d.store.updateTicket(identifier, (t) => note({ ...t, agentTerminal: undefined }, rec.worktreeSelector ? 'workspace kept: it has work that is not on GitHub (sf close removes it)' : 'agent pane closed'))
+    return 'kept'
+  }
+  d.store.updateTicket(identifier, (t) => note({ ...t, status: 'closed', agentTerminal: undefined, conductorTerminal: undefined }, 'workspace removed: all work is on GitHub'))
+  try {
+    d.orca.removeWorktree(rec.worktreeSelector)
+  } catch (e) {
+    d.store.updateTicket(identifier, (t) => note({ ...t, status: 'done' }, `workspace kept: could not remove it (${(e as Error).message.slice(0, 160)})`))
+    return 'kept'
+  }
+  return 'removed'
+}
+
 export function postQaReport(d: Deps, identifier: string, report: { passed: number; failed: number; summary: string; details: string }): void {
   const verdict = report.failed === 0 ? '✅ PASS' : '❌ FAIL'
   d.linear.comment(

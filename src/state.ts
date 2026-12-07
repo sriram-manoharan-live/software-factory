@@ -74,7 +74,7 @@ export interface Question {
 export interface HistoryEntry {
   at: number
   stage: StageId | null
-  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input' | 'switch'
+  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input' | 'switch' | 'close'
   model?: string
   provider?: string
   note?: string

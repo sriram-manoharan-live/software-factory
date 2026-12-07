@@ -3,7 +3,7 @@
 import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
-import { reportStage, startReady, syncSidebar, type Deps } from './factory.ts'
+import { autoCloseTicket, reportStage, startReady, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
 import { isPaused } from './supervisor.ts'
 import { projectPaused } from './projectrun.ts'
@@ -301,6 +301,12 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
     if (r.finished) {
       opts.log(`${identifier}: ✅ pipeline complete`)
       if (d.cfg.pipeline.autoStartReady) for (const id of startReady(d, r.rec.projectId)) opts.log(`started ${id}`)
+      if (d.cfg.pipeline.autoClose) {
+        opts.log(`${identifier}: closing the agent pane; the workspace is removed if all of its work is on GitHub`)
+        // Removing the workspace ends this conductor's own pane, so it is the last thing done.
+        if (autoCloseTicket(d, identifier) === 'removed') return 'closed'
+        opts.log(`${identifier}: workspace kept — it has work that is not on GitHub (sf close ${identifier} removes it)`)
+      }
       return 'done'
     }
     sleep(d.cfg.pipeline.pollMs)

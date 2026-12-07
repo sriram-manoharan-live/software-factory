@@ -84,6 +84,14 @@ the first time it is planned. It is never worked: the factory leaves it out of t
   tickets of the **current dependency stage**, under the agent cap. When every ticket in that
   stage is done it moves to the next stage, and when all stages are done the run finishes
   (*done*, logged). Projects that aren't running are never auto-started.
+- Once a run is **done**, **Replan** becomes the main action and **Start project** becomes
+  **Redo project**. Redo starts a new run without resetting any ticket, so it only does work when
+  a replan has added tickets.
+- When a ticket finishes, its conductor closes the agent pane. If all of the workspace's work is on
+  GitHub (no uncommitted changes, and HEAD is the PR head or already on the base branch), the
+  workspace is removed and the ticket becomes *closed*. Otherwise the workspace is kept, the
+  ticket's history says why, and `sf close <ID>` removes it by hand. Turn this off with
+  `pipeline.autoClose: false`.
 - **Pause** stops new tickets, and running tickets stop at their next stage boundary. **Resume**
   continues from the current stage.
 - **Replan** pauses the run and opens `/sf-plan-project <id> replan`. It can add tickets, make them
@@ -195,7 +203,7 @@ being asked.
 | Action | CLI | Action Center | Orca plugin | Auto |
 |---|---|---|---|---|
 | Start a ticket (workspace + agent + conductor) | `sf start <ID>` | ▶ on the card / drawer | **Start ticket** | Supervisor, when a slot is free |
-| **Start a project run** (stage by stage, next stage when the current one finishes) | `sf project start <id>` | **▶ Start project** | **Start project** | |
+| **Start a project run** (stage by stage, next stage when the current one finishes) | `sf project start <id>` | **▶ Start project** (**▶ Redo project** once done) | **Start project** (**Redo project** once done) | |
 | Pause / resume a project run | `sf project pause\|resume <id>` | **⏸ Pause** / **▶ Resume** | **Pause** / **Resume** | |
 | Replan the remaining work | `sf project replan <id>` | **↻ Replan** | **Replan** | |
 | Project run state and log | `sf project run <id>` | run badge, current stage ▶, *Project runs* | project row | |
@@ -216,7 +224,7 @@ being asked.
 | Post manual QA results to Linear | `sf qa-report <ID> <report.json>` | | | QA stage |
 | Combined test of several features | `sf combo <project> [IDs]`, `sf combo-report` | | | |
 | See status | `sf status [<ID>]`, `sf graph <project>` | dependency tree, drawer | panel, status bar | Sidebar name 🟡/🔴/✅ + board column |
-| Close a done ticket's workspace | `sf close <ID>` | ✕ on the card | **Close workspace** | |
+| Close a done ticket's workspace (automatic when all its work is on GitHub) | `sf close <ID>` | ✕ on the card | **Close workspace** | |
 | Supervisor: start, status, max agents, auto-start | `sf supervisor start\|status\|set` | supervisor panel | | |
 | See which agent runs a ticket | `sf status`, `sf history <ID>` | card, drawer pill, supervisor table | card, list | Left-pane name shows `· codex` / `· cursor` |
 | Fail over to another agent provider | config `providers.order` | failover-order row | | Conductor at stage boundaries; supervisor on a rate-limit hit |
