@@ -189,6 +189,7 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.equal(w.issues[one].project, null)
   assert.deepEqual(w.issues[two].blockedBy, [one])
   assert.equal(d.store.getTicket(two)!.projectId, 'local-meta')
+  assert.deepEqual([d.store.getTicket(one)!.status, d.store.getTicket(two)!.status], ['ready', 'blocked'])
   await run('plan', 'apply', planFile)
   assert.equal(d.store.getProject('local-meta')!.phase, 'planned')
   await run('graph', 'local-meta')

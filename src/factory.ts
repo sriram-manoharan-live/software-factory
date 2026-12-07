@@ -65,7 +65,8 @@ export function bootstrapProject(d: Deps, p: LinearProject, opts: { launchPlanne
 export function adoptPlanTickets(d: Deps, projectId: string, identifiers: string[]): void {
   for (const id of identifiers) {
     const issue = d.linear.getIssue(id)
-    d.store.upsertTicket(id, (t) => t ?? { identifier: id, projectId, title: issue.title, url: issue.url, estimate: issue.estimate, labels: issue.labels, stages: {}, status: 'ready' })
+    const status = d.linear.blockedBy(id).length ? 'blocked' : 'ready'
+    d.store.upsertTicket(id, (t) => t ?? { identifier: id, projectId, title: issue.title, url: issue.url, estimate: issue.estimate, labels: issue.labels, stages: {}, status })
   }
 }
 

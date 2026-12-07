@@ -81,12 +81,15 @@ test('project runs: start, pause, resume, replan, stage advance, finish', () => 
   assert.equal(p.run!.state, 'running')
   assert.equal(projectPaused(d, 'nope'), false)
 
-  // advance: stage 1 first, then stage 2, then finished
+  // advance: stage 1 first, then stage 2, then finished; stored status of waiting tickets follows deps
+  d.store.upsertTicket('SRI-2', () => ({ identifier: 'SRI-2', projectId: 'p1', title: 'API', stages: {}, status: 'ready' }))
   assert.deepEqual(advance(d, projectView(d, 'p1')), ['SRI-1'])
+  assert.equal(d.store.getTicket('SRI-2')!.status, 'blocked')
   assert.deepEqual(advance(d, projectView(d, 'p1')), ['SRI-1'], 'no duplicate stage log')
   assert.equal(d.store.getProject('p1')!.run!.log.filter((e) => e.kind === 'stage').length, 1)
   d.world.issues['SRI-1'].state = { name: 'Done', type: 'completed' }
   assert.deepEqual(advance(d, projectView(d, 'p1')), ['SRI-2'])
+  assert.equal(d.store.getTicket('SRI-2')!.status, 'ready')
   assert.equal(d.store.getProject('p1')!.run!.level, 1)
   d.world.issues['SRI-2'].state = { name: 'Done', type: 'completed' }
   assert.equal(projectView(d, 'p1').level, null)

@@ -66,6 +66,13 @@ export function projectPaused(d: Deps, id: string): boolean {
  */
 export function advance(d: Deps, view: ProjectView): string[] {
   const id = view.project.id
+  // Keep not-yet-started tickets' stored status (shown by sf status and the plugin) in step with
+  // their dependencies.
+  const waiting = ['ready', 'blocked']
+  for (const t of view.tickets) {
+    const stored = d.store.getTicket(t.id)?.status
+    if (stored && waiting.includes(stored) && waiting.includes(t.status) && stored !== t.status) d.store.updateTicket(t.id, (r) => ({ ...r, status: t.status }))
+  }
   const level = view.level
   const run = runOf(must(d, id))
   if (level === null) {
