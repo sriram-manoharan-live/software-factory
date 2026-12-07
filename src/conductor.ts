@@ -77,14 +77,29 @@ export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig, 
 export const TRUST_PROMPT = /Yes, I trust this folder/
 
 /**
+ * What to press on Claude's folder-trust prompt: Enter only while "Yes, I trust this folder" is
+ * selected, otherwise move the selection down (one variant defaults to "No, exit" — Enter there
+ * would quit the agent). null when no trust prompt is showing. Pure.
+ */
+export function trustKey(screen: string): '\r' | '\x1b[B' | null {
+  if (!TRUST_PROMPT.test(screen)) return null
+  const selected = screen.split('\n').find((l) => /^\s*❯/.test(l)) ?? ''
+  return TRUST_PROMPT.test(selected) ? '\r' : '\x1b[B'
+}
+
+/** Answer a trust prompt one key at a time; true while one is showing. */
+export function acceptTrust(d: Deps, terminal: string): boolean {
+  const key = trustKey(d.orca.screen(terminal))
+  if (key) d.orca.send(terminal, key, false)
+  return key !== null
+}
+
+/**
  * Accept the trust prompt if shown, then report whether the agent's TUI is idle and ready for
  * input. Used before the first stage and after every relaunch.
  */
 export function agentReady(d: Deps, terminal: string): boolean {
-  if (TRUST_PROMPT.test(d.orca.screen(terminal))) {
-    d.orca.send(terminal, '\r', false)
-    return false
-  }
+  if (acceptTrust(d, terminal)) return false
   return d.orca.waitIdle(terminal, 5000)
 }
 

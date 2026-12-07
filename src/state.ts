@@ -36,6 +36,8 @@ export interface ProjectRecord {
   run?: ProjectRun
   /** Linear ticket that collects the plan, run reports and test recordings (never worked). */
   summaryTicket?: string
+  /** Scope / plan / replan agent terminals the supervisor watches (folder-trust prompts). */
+  helperTerminals?: string[]
   /** Research scope written before planning (posted to the summary ticket). */
   scope?: { state: 'scoping' | 'scoped'; at: number; chars?: number }
   createdAt: number

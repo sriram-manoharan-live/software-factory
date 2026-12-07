@@ -55,7 +55,9 @@ export function replanProject(d: Deps, id: string, goal?: string): { project: Pr
   if (runOf(p).state === 'running') pauseProject(d, id, 'paused for replanning')
   const project = update(d, id, (r) => r, { kind: 'replan', message: g ? `planner opened: ${g}` : 'planner opened to revise the remaining work' })
   const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${id} replan${g ? ` ${g}` : ''}`)}`
-  return { project, terminal: d.orca.createTerminal(pathSelector(p.localPath), `Replan: ${p.name}`, cmd, true) }
+  const terminal = d.orca.createTerminal(pathSelector(p.localPath), `Replan: ${p.name}`, cmd, true)
+  d.store.updateProject(id, (x) => ({ ...x, helperTerminals: [...(x.helperTerminals ?? []), terminal].slice(-10) }))
+  return { project: d.store.getProject(id) as ProjectRecord, terminal }
 }
 
 export function projectPaused(d: Deps, id: string): boolean {

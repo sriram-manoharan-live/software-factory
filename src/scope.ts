@@ -33,8 +33,9 @@ export function startScoping(d: Deps, id: string): string {
   const p = project(d, id)
   const { model, effort } = d.cfg.scoping
   const cmd = `${d.cfg.agent.command} --model ${model} --effort ${effort} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-project-scope ${id}`)}`
-  d.store.updateProject(id, (x) => ({ ...x, scope: { state: 'scoping', at: d.store.now() } }))
-  return d.orca.createTerminal(pathSelector(p.localPath), `Scope: ${p.name}`, cmd, true)
+  const term = d.orca.createTerminal(pathSelector(p.localPath), `Scope: ${p.name}`, cmd, true)
+  d.store.updateProject(id, (x) => ({ ...x, scope: { state: 'scoping', at: d.store.now() }, helperTerminals: [...(x.helperTerminals ?? []), term].slice(-10) }))
+  return term
 }
 
 /** Post the scope file to the summary ticket (in parts if long) and record it on the project. */
@@ -55,5 +56,7 @@ export function postScope(d: Deps, id: string, file: string): { ticket: string; 
 export function startPlanning(d: Deps, id: string): string {
   const p = project(d, id)
   const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${id}`)}`
-  return d.orca.createTerminal(pathSelector(p.localPath), `Plan: ${p.name}`, cmd, true)
+  const term = d.orca.createTerminal(pathSelector(p.localPath), `Plan: ${p.name}`, cmd, true)
+  d.store.updateProject(id, (x) => ({ ...x, helperTerminals: [...(x.helperTerminals ?? []), term].slice(-10) }))
+  return term
 }
