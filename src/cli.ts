@@ -10,6 +10,7 @@ import { setSettings, settings, startSupervisorPane, supervise, type SupervisorS
 import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
+import { projectReport } from './report.ts'
 import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
@@ -57,6 +58,7 @@ Projects
   sf project start|pause|resume <id>  Run the project stage by stage (supervisor starts each stage's tickets)
   sf project replan <id> [--goal <text>]  Pause and open the planner to revise the remaining work
   sf project run <id> [--json]      Run state and log
+  sf project report <id> [--run <n>] [--post <ISSUE>] [--append <file.md>]   Markdown record of a run
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
@@ -195,6 +197,16 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       if (sub === 'replan') {
         const r = replanProject(d, need(rest[0], 'projectId'), typeof flags.goal === 'string' ? flags.goal : undefined)
         print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
+        return 0
+      }
+      if (sub === 'report') {
+        const id = need(rest[0], 'projectId')
+        const extra = typeof flags.append === 'string' ? [readFileSync(flags.append, 'utf8').trim()] : []
+        const md = projectReport(d, id, typeof flags.run === 'string' ? Number(flags.run) : undefined, extra)
+        if (typeof flags.post === 'string') {
+          d.linear.comment(flags.post, md)
+          print(`posted run report to ${flags.post}`)
+        } else print(md)
         return 0
       }
       if (sub === 'run') {
