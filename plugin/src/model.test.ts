@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { snapshot, tickets, projects } from './fixtures.ts'
-import { buildSnapshot, contextPct, expandHome, memo, stageLabel, statusBar, ticketForWorkspace, toRow, transitions } from './model.ts'
+import { actionCenterLink, agentLabel, buildSnapshot, contextPct, expandHome, memo, stageLabel, statusBar, ticketForWorkspace, toRow, transitions } from './model.ts'
 
 test('snapshot rows: order, closed hidden, stage progress, compaction due', () => {
   assert.deepEqual(snapshot.tickets.map((t) => t.id), ['SRI-2', 'SRI-3', 'SRI-4', 'SRI-1'])
@@ -84,4 +84,20 @@ test('projects and decisions in the snapshot', () => {
   assert.equal(snapshot.tickets[1].run, 0)
   const first = transitions({}, snapshot)[0]
   assert.equal(first.body, 'npm test && git push (Implement)')
+})
+
+test('agent labels and Action Center deep links', () => {
+  assert.equal(agentLabel(undefined), null)
+  assert.equal(agentLabel({ provider: 'codex', model: '' }), 'Codex')
+  assert.equal(agentLabel({ model: 'claude-opus-5-5' }), 'Claude · opus-5-5')
+  assert.equal(agentLabel({ provider: 'grok', model: 'g1' }), 'grok · g1')
+  const [api, docs] = snapshot.tickets
+  assert.equal(api.agent, 'Codex')
+  assert.equal(docs.agent, 'Claude · opus-5-5')
+  assert.equal(api.link, 'http://127.0.0.1:4777/#p1/ticket/SRI-2')
+  assert.equal(actionCenterLink('http://h:1///', 'a b'), 'http://h:1/#a%20b')
+  assert.equal(snapshot.projects[0].link, 'http://127.0.0.1:4777/#p1')
+  assert.equal(snapshot.projects[0].laneLink, 'http://127.0.0.1:4777/#p1/stage/2')
+  assert.equal(snapshot.projects[2].laneLink, null)
+  assert.equal(toRow(tickets[0], {}, 60).link, '/#p1/ticket/SRI-1')
 })

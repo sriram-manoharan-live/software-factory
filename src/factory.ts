@@ -99,12 +99,13 @@ export interface TicketView {
   color: string
   stage: StageId | null
   stageLabel: string | null
-  stages: { id: StageId; label: string; status: string }[]
+  stages: { id: StageId; label: string; status: string; provider: string | null; model: string | null }[]
   linearState: string
   contextPct: number | null
   hasTerminal: boolean
   hasWorkspace: boolean
   agentState: string | null
+  provider: string | null
   model: string | null
   retries: number
   question: Question | null
@@ -166,13 +167,14 @@ export function projectView(d: Deps, projectId: string): ProjectView {
       color: STATUS_COLOR[s],
       stage: rec?.stage ?? null,
       stageLabel: rec?.stage ? stageDef(rec.stage).label : null,
-      stages: STAGES.map((st) => ({ id: st.id, label: st.label, status: rec?.stages[st.id]?.status ?? 'pending' })),
+      stages: STAGES.map((st) => ({ id: st.id, label: st.label, status: rec?.stages[st.id]?.status ?? 'pending', provider: rec?.stages[st.id]?.provider ?? null, model: rec?.stages[st.id]?.model ?? null })),
       linearState: byId[id].stateName,
       contextPct: contextPct(rec?.contextTokens ?? null, d.cfg),
       hasTerminal: Boolean(rec?.agentTerminal),
       hasWorkspace: Boolean(rec?.worktreeSelector) && rec?.status !== 'closed',
       agentState: rec?.agentState ?? null,
-      model: rec?.launch?.model ?? null,
+      provider: rec?.launch ? (rec.launch.provider ?? 'claude') : null,
+      model: rec?.launch?.model || null,
       retries: Object.values(rec?.retries ?? {}).reduce((a: number, b) => a + (b as number), 0),
       question: rec?.question ?? null,
       history: (rec?.history ?? []).slice(-60),
@@ -332,7 +334,7 @@ export function syncSidebar(d: Deps, rec: TicketRecord): void {
   const label = rec.stage ? stageDef(rec.stage).label : null
   const reviewing = rec.stage && ['advisor', 'simplify', 'security_review', 'code_review', 'qa'].includes(rec.stage)
   d.orca.setWorkspace(rec.worktreeSelector, {
-    displayName: sidebarName(rec.identifier, rec.title, rec.status, label),
+    displayName: sidebarName(rec.identifier, rec.title, rec.status, label, rec.launch?.provider),
     status: rec.status === 'running' && reviewing ? 'in-review' : BOARD[rec.status]
   })
 }
@@ -353,4 +355,17 @@ export function startReady(d: Deps, projectId: string): string[] {
     started.push(id)
   }
   return started
+}
+
+/** Action Center deep link: a project page, one of its dependency-stage lanes, or a ticket. */
+export function actionCenterLink(d: Deps, projectId?: string, opts: { stage?: number; ticket?: string } = {}): string {
+  const base = `http://${d.cfg.server.host}:${d.cfg.server.port}/`
+  if (!projectId) return base
+  const tail = opts.ticket ? `/ticket/${opts.ticket}` : opts.stage !== undefined ? `/stage/${opts.stage}` : ''
+  return `${base}#${encodeURIComponent(projectId)}${tail}`
+}
+
+/** Run the Action Center in its own Orca pane so its links keep working. */
+export function startWebPane(d: Deps): string {
+  return d.orca.createTerminal(pathSelector(d.factoryRoot), 'Action Center', `${sfCommand(d)} serve`, false)
 }

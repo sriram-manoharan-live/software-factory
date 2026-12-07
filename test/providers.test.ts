@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { agentLoop } from '../src/agent.ts'
+import { runCli } from '../src/cli.ts'
+import { conductTick, describe as describeAction, enterStage } from '../src/conductor.ts'
+import { defaultConfig, validateConfig } from '../src/config.ts'
+import { actionCenterLink, bootstrapProject, markPlanned, projectView, startTicket, startWebPane, syncSidebar } from '../src/factory.ts'
+import {
+  chooseProvider,
+  fallbackAvailable,
+  providerArgs,
+  providerCommand,
+  providerModel,
+  providerPrompt,
+  providerState,
+  unavailableReason,
+  usageFromRateLimits,
+  type ProviderState
+} from '../src/providers.ts'
+import { sidebarName } from '../src/status.ts'
+import { superviseTick, throttle, type SupervisorStatus } from '../src/supervisor.ts'
+import { makeDeps, tmp } from './fake.ts'
+
+const cfg = defaultConfig('/h')
+const state = (o: Partial<ProviderState> = {}): ProviderState => ({
+  installed: { claude: true, codex: true, cursor: false },
+  usage: { claude: { pct: 10, resetsAt: null }, codex: { pct: null, resetsAt: null }, cursor: { pct: 0, resetsAt: null } },
+  limitedUntil: {},
+  ...o
+})
+
+test('providers: usage, availability, order, models, argv, prompts', () => {
+  assert.deepEqual(usageFromRateLimits({ claude: { session: { usedPercent: 30, resetsAt: 5 }, weekly: { usedPercent: 82, resetsAt: 9 } }, cursor: { monthly: { usedPercent: 4 } }, codex: { session: null } }), {
+    claude: { pct: 82, resetsAt: 9 },
+    codex: { pct: null, resetsAt: null },
+    cursor: { pct: 4, resetsAt: null }
+  })
+  assert.deepEqual(usageFromRateLimits(null).claude, { pct: null, resetsAt: null })
+
+  const s = state()
+  assert.equal(unavailableReason(cfg, 'claude', s, 0), null)
+  assert.equal(unavailableReason(cfg, 'cursor', s, 0), 'not installed')
+  assert.equal(unavailableReason(cfg, 'claude', state({ usage: { ...s.usage, claude: { pct: 81, resetsAt: null } } }), 0), 'usage 81% ≥ 80%')
+  assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 50), 'rate limited')
+  assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 150), null, 'limit lifted')
+
+  // claude first; near its limit → codex; codex limited too → stay on current (supervisor pauses)
+  assert.equal(chooseProvider(cfg, s, 'claude', 0), 'claude')
+  const hot = state({ usage: { ...s.usage, claude: { pct: 90, resetsAt: null } } })
+  assert.equal(chooseProvider(cfg, hot, 'claude', 0), 'codex')
+  assert.equal(chooseProvider(cfg, { ...hot, limitedUntil: { codex: 99 } }, 'claude', 0), 'claude')
+  assert.equal(chooseProvider(cfg, state(), 'codex', 0), 'claude', 'switches back once Claude is available again')
+  assert.equal(fallbackAvailable(cfg, hot, 'claude', 0), true)
+  assert.equal(fallbackAvailable(cfg, state({ installed: { claude: true } }), 'claude', 0), false)
+
+  const c2 = { ...cfg, providers: { ...cfg.providers, codex: { command: 'auto', model: 'gpt-5.1-codex' } } }
+  assert.equal(providerModel(cfg, 'claude', 'implement', { estimate: 8 }), 'claude-opus-5-5')
+  assert.equal(providerModel(cfg, 'codex', 'implement', {}), null)
+  assert.equal(providerModel(c2, 'codex', 'plan', {}), 'gpt-5.1-codex')
+
+  assert.deepEqual(providerArgs(cfg, 'claude', 'm', false), ['--model', 'm', '--permission-mode', 'auto'])
+  assert.deepEqual(providerArgs(cfg, 'codex', null, false), ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'])
+  assert.deepEqual(providerArgs(cfg, 'codex', 'g', true), ['resume', '--last', '--model', 'g', '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'])
+  assert.deepEqual(providerArgs(cfg, 'cursor', 'c', true), ['--model', 'c', '--resume'])
+  assert.deepEqual(providerArgs(cfg, 'cursor', null, false), [])
+
+  assert.equal(providerPrompt('claude', 'SRI-1', 'qa', '/f', false), '/sf-stage SRI-1 qa')
+  assert.match(providerPrompt('claude', 'SRI-1', 'qa', '/f', true), /^You are taking over Software Factory ticket SRI-1 mid-pipeline[\s\S]*\/sf-stage SRI-1 qa Report it with `sf stage SRI-1 qa done`/)
+  const cx = providerPrompt('codex', 'SRI-1', 'code_review', '/f', false)
+  assert.match(cx, /^Read and follow \/f\/skills\/sf-stage\/SKILL\.md to run stage "code_review" of ticket SRI-1; .*do that review yourself\./)
+  assert.ok(!cx.includes('taking over'))
+
+  // CLI resolution: names via `which`, paths must exist, codex "auto" = Orca's managed CLI
+  const d = makeDeps()
+  assert.equal(providerCommand(d.cfg, 'claude', d.run), 'claude')
+  assert.equal(providerCommand(d.cfg, 'cursor', d.run), null)
+  assert.equal(providerCommand(d.cfg, 'codex', d.run), null)
+  const bin = join(tmp(), 'codex')
+  writeFileSync(bin, '')
+  assert.equal(providerCommand({ ...d.cfg, providers: { ...d.cfg.providers, codex: { command: 'auto', model: '' } } }, 'codex', d.run, () => bin), bin)
+  d.world.installed.add('cursor-agent')
+  assert.equal(providerCommand(d.cfg, 'cursor', d.run), 'cursor-agent')
+
+  // live state: installed CLIs, Orca usage, supervisor-recorded limits
+  d.world.account = { rateLimits: { claude: { session: { usedPercent: 50 } } } }
+  d.store.putDoc('supervisor', { providerLimits: { claude: 77 } })
+  const ps = providerState(d)
+  assert.deepEqual(ps.installed, { claude: true, codex: false, cursor: true })
+  assert.equal(ps.usage.claude.pct, 50)
+  assert.deepEqual(ps.limitedUntil, { claude: 77 })
+  d.store.putDoc('supervisor', {})
+  assert.deepEqual(providerState(d).limitedUntil, {})
+
+  const bad = defaultConfig('/h')
+  bad.providers.order = ['gemini' as never]
+  assert.throws(() => validateConfig(bad), /providers.order/)
+  bad.providers.order = []
+  assert.throws(() => validateConfig(bad), /providers.order/)
+})
+
+function seeded() {
+  const d = makeDeps()
+  d.world.wtRoot = tmp('sf-wt-')
+  d.world.projects.push({ id: 'p1', name: 'Demo', url: 'u', description: 'd', state: 'started' })
+  d.world.addIssue('SRI-1', 'Scaffold', { project: { id: 'p1' } })
+  bootstrapProject(d, { id: 'p1', name: 'Demo', statusType: 'started' }, { launchPlanner: false })
+  markPlanned(d, 'p1')
+  return d
+}
+
+test('conductor: stage boundary fails over to Codex and back, with hand-off and history', () => {
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  const agent: (typeof d.world.agents)[number] = { state: 'done', worktreeId: `repo-1::${d.world.wtRoot}/sri-1`, terminalHandle: rec.agentTerminal!, sessionId: 's' }
+  d.world.agents.push(agent)
+  let ps = state()
+  const tick = () => conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {}, providers: () => ps })
+  tick() // plan starts on claude
+  assert.equal(d.store.getTicket('SRI-1')!.stages.plan!.provider, 'claude')
+  // Claude near its limit when plan finishes: implement goes to Codex, fresh session + hand-off
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { ...t.stages, plan: { status: 'done' } } }))
+  ps = state({ usage: { ...ps.usage, claude: { pct: 88, resetsAt: null } } })
+  const r = tick()
+  assert.deepEqual(r.actions[0], { kind: 'relaunch', model: '', resume: false, provider: 'codex' })
+  assert.equal(describeAction(r.actions[0]), '↻ relaunch on codex default model (fresh context)')
+  assert.equal(describeAction(r.actions[1]), '▶ stage Implement on codex default model')
+  let t = d.store.getTicket('SRI-1')!
+  assert.deepEqual(t.launch, { provider: 'codex', model: '', resume: false, seq: 2 })
+  assert.equal(t.stages.implement!.provider, 'codex')
+  assert.deepEqual(t.history!.filter((h) => h.event === 'switch').map((h) => h.note), ['claude → codex'])
+  assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, /^You are taking over Software Factory ticket SRI-1 mid-pipeline.*Read and follow .*sf-stage\/SKILL\.md to run stage "implement"/)
+  assert.equal(syncSidebarName(d), '🟡 SRI-1 Scaffold · Implement · codex')
+  // the next stage on Codex: no /compact (Claude-only), no relaunch, same provider
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, implement: { ...x.stages.implement, status: 'done' } } }))
+  const r2 = tick()
+  assert.deepEqual(r2.actions.map((a) => a.kind), ['start-stage', 'prompt'])
+  assert.match((r2.actions[1] as { text: string }).text, /^Read and follow .* stage "commit_push"/)
+  // Claude available again: the following stage goes back to Claude, fresh session
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, commit_push: { status: 'done' } } }))
+  ps = state()
+  const r3 = tick()
+  assert.deepEqual(r3.actions.map((a) => a.kind), ['relaunch', 'start-stage', 'prompt'])
+  assert.equal((r3.actions[0] as { provider: string }).provider, 'claude')
+  assert.match((r3.actions[2] as { text: string }).text, /^You are taking over[\s\S]*\/sf-stage SRI-1 advisor/)
+  t = d.store.getTicket('SRI-1')!
+  assert.equal(t.launch!.provider, 'claude')
+  assert.equal(projectView(d, 'p1').tickets[0].provider, 'claude')
+  assert.equal(projectView(d, 'p1').tickets[0].stages.find((s) => s.id === 'implement')!.provider, 'codex')
+  // the default provider state is used when none is injected
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, advisor: { status: 'done' } } }))
+  assert.equal(conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} }).rec.launch!.provider, 'claude')
+  // records written before providers existed are treated as Claude
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, launch: { model: 'claude-sonnet-5-5', resume: true, seq: 7 }, stageDoneThisTurn: true, stages: { ...x.stages, [x.stage!]: { status: 'done' } } }))
+  assert.equal(projectView(d, 'p1').tickets[0].provider, 'claude')
+  assert.equal(tick().rec.launch!.provider, 'claude')
+  assert.equal(new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 1, stdout: '', stderr: 'x' })).rateLimits(), null)
+  // enterStage with no provider decision keeps the current one
+  assert.equal((enterStage({ ...t, launch: { provider: 'codex', model: '', resume: true, seq: 3 } }, 'push', null, d.cfg)[0] as { provider: string }).provider, 'codex')
+})
+
+function syncSidebarName(d: ReturnType<typeof makeDeps>): string {
+  syncSidebar(d, d.store.getTicket('SRI-1')!)
+  return d.world.worktrees[`${d.world.wtRoot}/sri-1`].displayName
+}
+
+test('conductor delivers a prompt queued for a relaunched agent once it is ready', () => {
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } }, pendingPrompt: 'take over SRI-1' }))
+  const agent: (typeof d.world.agents)[number] = { state: 'working', worktreeId: `repo-1::${d.world.wtRoot}/sri-1`, terminalHandle: rec.agentTerminal!, sessionId: 's' }
+  d.world.agents.push(agent)
+  const tick = () => conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {}, providers: () => state() })
+  tick()
+  assert.equal(d.store.getTicket('SRI-1')!.pendingPrompt, 'take over SRI-1', 'not while the agent is working')
+  agent.state = 'done'
+  const r = tick()
+  assert.deepEqual([r.actions, r.turnSeen], [[], false])
+  assert.equal(d.world.sentTo(rec.agentTerminal!).at(-1), 'take over SRI-1')
+  assert.equal(d.store.getTicket('SRI-1')!.pendingPrompt, null)
+})
+
+test('supervisor: a rate-limited Claude agent moves to Codex at once; pauses only with no fallback', () => {
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } }, conductorBeat: 1000 }))
+  d.world.terminals[rec.conductorTerminal!].screen = 'running'
+  const hit = { at: 1000, text: 'You have hit your limit' }
+  let r = superviseTick(d, { now: () => 2000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })
+  assert.equal(r.events[0].kind, 'switched-provider')
+  assert.match(r.events[0].message, /continuing Implement on Codex/)
+  let t = d.store.getTicket('SRI-1')!
+  assert.deepEqual([t.launch!.provider, t.launch!.resume, t.launch!.seq], ['codex', false, 2])
+  assert.match(t.pendingPrompt!, /taking over .* stage "implement"/)
+  assert.equal(t.history!.at(-1)!.note, 'claude rate limited → codex')
+  assert.equal(d.world.sentTo(rec.agentTerminal!).at(-1), '/exit')
+  assert.equal(r.status.paused, false, 'no pause while Codex can carry the work')
+  assert.equal(r.status.providerLimits.claude, 1000 + d.cfg.supervisor.rateLimitCooldownMs)
+  assert.deepEqual(r.status.providers.map((p) => [p.id, p.installed, p.unavailable]), [
+    ['claude', true, 'rate limited'],
+    ['codex', true, null],
+    ['cursor', false, 'not installed']
+  ])
+  assert.equal(r.status.agents[0].provider, 'codex')
+  // the limit is remembered across ticks; a Codex ticket's (Claude) transcript is not re-read
+  r = superviseTick(d, { now: () => 3000, readRateLimit: () => { throw new Error('not read for codex tickets') }, providers: () => state(), pidAlive: () => true })
+  assert.equal(r.status.providerLimits.claude, 1000 + d.cfg.supervisor.rateLimitCooldownMs)
+  // no stage to continue: falls back to the plain cooldown
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: null, rateLimitedUntil: null, launch: { ...x.launch!, provider: 'claude' } }))
+  r = superviseTick(d, { now: () => 4000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })
+  assert.ok(r.events.some((e) => e.kind === 'rate-limited'))
+  // no fallback at all: cooldown and pause, as before
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: 'implement', rateLimitedUntil: null }))
+  r = superviseTick(d, { now: () => 5000, readRateLimit: () => hit, providers: () => state({ installed: { claude: true } }), pidAlive: () => true })
+  assert.ok(r.events.some((e) => e.kind === 'rate-limited'))
+  assert.equal(r.status.paused, true)
+  t = d.store.getTicket('SRI-1')!
+  assert.equal(t.launch!.provider, 'claude')
+  // throttle: usage pause is skipped while a fallback exists
+  assert.equal(throttle({ sessionPct: 99, weeklyPct: null, sessionResetsAt: null, weeklyResetsAt: null }, null, 0, d.cfg, true), null)
+  assert.ok(throttle({ sessionPct: 99, weeklyPct: null, sessionResetsAt: null, weeklyResetsAt: null }, null, 0, d.cfg, false))
+  // an old status without provider limits is tolerated
+  d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor')!, providerLimits: undefined })
+  assert.deepEqual(superviseTick(d, { now: () => 6000, readRateLimit: () => null, providers: () => state(), pidAlive: () => true }).status.providerLimits, {})
+})
+
+test('agent loop launches Codex with its CLI; links; web pane; sidebar names', async () => {
+  const d = seeded()
+  startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: { provider: 'codex', model: '', resume: true, seq: 9 } }))
+  const runs: string[] = []
+  const logs: string[] = []
+  agentLoop(d, 'SRI-1', (cmd, args) => (runs.push([cmd, ...args].join(' ')), 0), (l) => logs.push(l))
+  assert.deepEqual(runs, ['/nonexistent/codex resume --last --sandbox workspace-write --ask-for-approval on-request'])
+  assert.match(logs[0], /launching Codex on its default model \(continuing conversation\)/)
+  d.world.installed.delete('claude')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: { model: 'm', resume: false, seq: 10 } }))
+  agentLoop(d, 'SRI-1', (cmd) => (runs.push(cmd), 0), () => {})
+  assert.equal(runs.at(-1), 'claude', 'falls back to the configured command name')
+
+  assert.equal(actionCenterLink(d), 'http://127.0.0.1:4777/')
+  assert.equal(actionCenterLink(d, 'p 1'), 'http://127.0.0.1:4777/#p%201')
+  assert.equal(actionCenterLink(d, 'p1', { stage: 2 }), 'http://127.0.0.1:4777/#p1/stage/2')
+  assert.equal(actionCenterLink(d, 'p1', { ticket: 'SRI-1', stage: 2 }), 'http://127.0.0.1:4777/#p1/ticket/SRI-1')
+  const h = startWebPane(d)
+  assert.match(d.world.terminals[h].command, /sf\.ts' serve$/)
+
+  assert.equal(sidebarName('SRI-1', 'T', 'running', 'QA', 'codex'), '🟡 SRI-1 T · QA · codex')
+  assert.equal(sidebarName('SRI-1', 'T', 'running', 'QA', 'claude'), '🟡 SRI-1 T · QA')
+  assert.equal(sidebarName('SRI-1', 'T', 'done', 'QA', 'codex'), '✅ SRI-1 T')
+
+  const out: string[] = []
+  const io = { out: (s: string) => out.push(s), err: () => {}, env: {} }
+  const run = (...a: string[]) => runCli(a, d, io, { listen: () => {}, spawn: () => 0 })
+  await run('link')
+  assert.deepEqual(out.slice(-2), ['http://127.0.0.1:4777/', 'Demo: http://127.0.0.1:4777/#p1'])
+  await run('link', 'p1', '--stage', '1')
+  assert.equal(out.at(-1), 'http://127.0.0.1:4777/#p1/stage/1')
+  await run('link', 'p1', '--ticket', 'SRI-1')
+  assert.equal(out.at(-1), 'http://127.0.0.1:4777/#p1/ticket/SRI-1')
+  await run('web', 'start')
+  assert.match(out.at(-1)!, /^Action Center running in Orca terminal term_\d+\nhttp:\/\/127\.0\.0\.1:4777\/$/)
+  await assert.rejects(run('web', 'frob'), /unknown: sf web frob/)
+  await assert.rejects(run('web'), /unknown: sf web/)
+  mkdirSync(tmp(), { recursive: true })
+})

@@ -8,15 +8,16 @@ import { rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
 import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
+import { chooseProvider, fallbackAvailable, PROVIDER_LABEL, providerModel, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
 import { advance } from './projectrun.ts'
 import { withHistory } from './question.ts'
 import { stageDef, stagePrompt } from './pipeline.ts'
-import type { TicketRecord } from './state.ts'
+import type { LaunchSpec, TicketRecord } from './state.ts'
 import type { TicketStatus } from './status.ts'
 
 export interface SupervisorEvent {
   at: number
-  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'resumed' | 'paused' | 'unpaused' | 'error'
+  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'switched-provider' | 'resumed' | 'paused' | 'unpaused' | 'error'
   ticket?: string
   project?: string
   message: string
@@ -30,6 +31,7 @@ export interface AgentRow {
   stage: string | null
   stageLabel: string | null
   agentState: string | null
+  provider: string
   model: string | null
   retries: number
   contextTokens: number | null
@@ -49,6 +51,10 @@ export interface SupervisorStatus {
   agents: AgentRow[]
   events: SupervisorEvent[]
   lastStartAt: number | null
+  /** Providers that hit a rate limit, and when it lifts (conductors avoid them). */
+  providerLimits: Partial<Record<ProviderId, number>>
+  /** Each provider in failover order: installed, usage, and why it cannot take work (or null). */
+  providers: { id: ProviderId; installed: boolean; pct: number | null; unavailable: string | null }[]
 }
 
 export interface SupervisorSettings {
@@ -74,9 +80,13 @@ export function activeTickets(d: Deps): TicketRecord[] {
   return d.store.listTickets().filter((t) => ACTIVE.includes(t.status) && t.agentTerminal)
 }
 
-/** Why new work should wait right now, or null. Pure. */
-export function throttle(usage: Usage | null, cooldownUntil: number | null, now: number, cfg: Deps['cfg']): { reason: string; until: number | null } | null {
+/**
+ * Why new work should wait right now, or null. Pure. While another provider can take over,
+ * Claude's own usage does not pause anything: conductors move stages to that provider instead.
+ */
+export function throttle(usage: Usage | null, cooldownUntil: number | null, now: number, cfg: Deps['cfg'], fallback = false): { reason: string; until: number | null } | null {
   if (cooldownUntil !== null && cooldownUntil > now) return { reason: 'rate limit hit; cooling down', until: cooldownUntil }
+  if (fallback) return null
   if (usage?.weeklyPct != null && usage.weeklyPct >= cfg.supervisor.weeklyPausePct) return { reason: `weekly usage ${usage.weeklyPct}% ≥ ${cfg.supervisor.weeklyPausePct}%`, until: usage.weeklyResetsAt }
   if (usage?.sessionPct != null && usage.sessionPct >= cfg.supervisor.sessionPausePct) return { reason: `session usage ${usage.sessionPct}% ≥ ${cfg.supervisor.sessionPausePct}%`, until: usage.sessionResetsAt }
   return null
@@ -94,6 +104,8 @@ export function isPaused(d: Deps, now: number): boolean {
 export const CONDUCTOR_ENDED = /(conductor for \S+ exited|^sf: |[%$#]\s*$)/
 
 export interface TickOptions {
+  /** Provider state for failover (tests inject it). */
+  providers?: (d: Deps) => ProviderState
   now?: () => number
   readRateLimit?: (cwd: string) => RateLimitHit | null
   /** Whether a process id is alive (a conductor process still running is not restarted). */
@@ -116,16 +128,19 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
   // resumes), so a stale or miscomputed cooldown can never outlive its cause.
   let cooldownUntil: number | null = null
   const usage = d.orca.usage()
+  const limits: Partial<Record<ProviderId, number>> = Object.fromEntries(Object.entries(prev?.providerLimits ?? {}).filter(([, until]) => (until as number) > now))
+  const pstate = (opts.providers ?? providerState)(d)
+  const live = (): ProviderState => ({ ...pstate, limitedUntil: { ...pstate.limitedUntil, ...limits } })
 
   for (const t of activeTickets(d)) {
     try {
-      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev)
+      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live)
     } catch (e) {
       ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
     }
   }
 
-  const hold = throttle(usage, cooldownUntil, now, d.cfg)
+  const hold = throttle(usage, cooldownUntil, now, d.cfg, fallbackAvailable(d.cfg, live(), 'claude', now))
   if (hold && !prev?.paused) ev({ kind: 'paused', message: hold.reason })
   if (!hold && prev?.paused) ev({ kind: 'unpaused', message: 'usage back under limits' })
 
@@ -160,7 +175,9 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
     usage,
     agents: activeTickets(d).map(agentRow),
     events: [...events, ...(prev?.events ?? [])].slice(0, 200),
-    lastStartAt
+    lastStartAt,
+    providerLimits: limits,
+    providers: d.cfg.providers.order.map((id) => ({ id, installed: live().installed[id] === true, pct: live().usage[id].pct, unavailable: unavailableReason(d.cfg, id, live(), now) }))
   }
   d.store.putDoc('supervisor', status)
   return { status, events }
@@ -175,7 +192,8 @@ function agentRow(t: TicketRecord): AgentRow {
     stage: t.stage ?? null,
     stageLabel: t.stage ? stageDef(t.stage).label : null,
     agentState: t.agentState ?? null,
-    model: t.launch?.model ?? null,
+    provider: t.launch?.provider ?? 'claude',
+    model: t.launch?.model || null,
     retries: Object.values(t.retries ?? {}).reduce((a: number, b) => a + (b as number), 0),
     contextTokens: t.contextTokens ?? null
   }
@@ -198,7 +216,17 @@ export function readyQueue(d: Deps): { id: string; project: string }[] {
 }
 
 /** Fix one active ticket. Returns the (possibly extended) rate-limit cooldown. */
-function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | null, readRateLimit: (cwd: string) => RateLimitHit | null, alive: (pid: number) => boolean, ev: (e: Omit<SupervisorEvent, 'at'>) => void): number | null {
+function repair(
+  d: Deps,
+  t: TicketRecord,
+  now: number,
+  cooldownUntil: number | null,
+  readRateLimit: (cwd: string) => RateLimitHit | null,
+  alive: (pid: number) => boolean,
+  ev: (e: Omit<SupervisorEvent, 'at'>) => void,
+  limits: Partial<Record<ProviderId, number>>,
+  live: () => ProviderState
+): number | null {
   const id = t.identifier
   const base = { ticket: id, project: t.projectId }
   // 1. Agent pane gone: start again (continues the conversation, keeps the stage).
@@ -217,13 +245,30 @@ function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | n
     restartConductor(d, t)
     ev({ kind: 'restarted-conductor', ...base, message: `${id}: conductor ${stale ? 'stalled' : 'had exited'}; restarted` })
   }
-  // 3. Rate limit: pause everything until it resets, then nudge the agent to carry on.
-  const hit = t.worktreePath ? readRateLimit(t.worktreePath) : null
+  // 3. Rate limit (read from Claude's transcript): move the ticket to another provider now, or, when
+  // none can take it, pause everything until the limit resets and then nudge the agent on.
+  const provider = t.launch?.provider ?? 'claude'
+  const hit = t.worktreePath && provider === 'claude' ? readRateLimit(t.worktreePath) : null
   if (hit) {
     // The reset time is relative to when the limit was hit: once it has passed, the same message
     // must not be read as "tomorrow at that time".
     const until = resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
     if (until > now) {
+      limits.claude = Math.max(limits.claude ?? 0, until)
+      const alt = chooseProvider(d.cfg, live(), 'claude', now)
+      if (alt !== 'claude' && t.stage) {
+        const stage = t.stage
+        const model = providerModel(d.cfg, alt, stage, t) ?? ''
+        d.store.updateTicket(id, (r) =>
+          withHistory(
+            { ...r, rateLimitedUntil: until, launch: { provider: alt, model, resume: false, seq: (r.launch as LaunchSpec).seq + 1 }, pendingPrompt: providerPrompt(alt, id, stage, d.factoryRoot, true) },
+            { at: now, stage, event: 'switch', provider: alt, model: model || undefined, note: `claude rate limited → ${alt}` }
+          )
+        )
+        d.orca.send(t.agentTerminal as string, '/exit')
+        ev({ kind: 'switched-provider', ...base, message: `${id}: Claude hit its limit; continuing ${stageDef(stage).label} on ${PROVIDER_LABEL[alt]}` })
+        return cooldownUntil
+      }
       if (t.rateLimitedUntil !== until) {
         d.store.updateTicket(id, (r) => ({ ...r, rateLimitedUntil: until }))
         ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })

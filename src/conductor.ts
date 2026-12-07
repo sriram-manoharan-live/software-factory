@@ -7,14 +7,15 @@ import { startReady, syncSidebar, type Deps } from './factory.ts'
 import { isPaused } from './supervisor.ts'
 import { projectPaused } from './projectrun.ts'
 import { parseQuestion, withHistory } from './question.ts'
-import { contextActionBefore, firstStage, modelFor, nextStage, stageDef, stagePrompt } from './pipeline.ts'
+import { contextActionBefore, firstStage, nextStage, stageDef, stagePrompt } from './pipeline.ts'
+import { chooseProvider, providerModel, providerPrompt, providerState, type ProviderId } from './providers.ts'
 import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
 
 export type Action =
   | { kind: 'compact'; text: string } // summarize the conversation in place
-  | { kind: 'relaunch'; model: string; resume: boolean } // restart the agent (new model, or fresh context)
-  | { kind: 'start-stage'; stage: StageId; model: string }
+  | { kind: 'relaunch'; model: string; resume: boolean; provider: ProviderId } // restart the agent (new provider/model, or fresh context)
+  | { kind: 'start-stage'; stage: StageId; model: string; provider?: ProviderId }
   | { kind: 'prompt'; text: string } // submit the stage prompt
   | { kind: 'finish' }
   | { kind: 'status'; status: TicketStatus }
@@ -28,32 +29,37 @@ export interface Observation {
   backgroundPending?: boolean
   /** How long the agent has been idle; brief idle blips (skill hand-offs) are not questions. */
   doneForMs?: number
+  /** Provider the next stage should run on (computed only when a stage boundary is reached). */
+  provider?: ProviderId
 }
 
 /**
- * Move the agent into `stage`: compact or start fresh per policy, relaunch on a different model
- * when the stage needs one, then submit the stage prompt.
+ * Move the agent into `stage`: pick its provider and model, compact or start fresh per policy,
+ * relaunch when the provider/model changes, then submit the stage prompt. Switching provider
+ * starts a fresh session with a hand-off prompt.
  */
-export function enterStage(rec: TicketRecord, stage: StageId, tokens: number | null, cfg: FactoryConfig): Action[] {
-  const model = modelFor(stage, rec, cfg)
-  const ctx = rec.stage ? contextActionBefore(stage, tokens, cfg) : 'none'
-  const current = rec.launch?.model ?? model
+export function enterStage(rec: TicketRecord, stage: StageId, tokens: number | null, cfg: FactoryConfig, next: ProviderId | undefined = undefined, factoryRoot = ''): Action[] {
+  const current = rec.launch?.provider ?? 'claude'
+  const provider = next ?? current
+  const switching = provider !== current
+  const model = providerModel(cfg, provider, stage, rec) ?? ''
+  const ctx = rec.stage && !switching ? contextActionBefore(stage, tokens, cfg) : 'none'
   const out: Action[] = []
-  if (ctx === 'compact') out.push({ kind: 'compact', text: `/compact Keep: ticket ${rec.identifier}, its plan, decisions, files changed, open issues. Next stage: ${stageDef(stage).label}.` })
-  if (ctx === 'clear' || model !== current) out.push({ kind: 'relaunch', model, resume: ctx !== 'clear' })
-  out.push({ kind: 'start-stage', stage, model })
-  out.push({ kind: 'prompt', text: stagePrompt(rec.identifier, stage) })
+  if (ctx === 'compact' && provider === 'claude') out.push({ kind: 'compact', text: `/compact Keep: ticket ${rec.identifier}, its plan, decisions, files changed, open issues. Next stage: ${stageDef(stage).label}.` })
+  if (switching || ctx === 'clear' || model !== (rec.launch?.model ?? model)) out.push({ kind: 'relaunch', model, resume: !switching && ctx !== 'clear', provider })
+  out.push({ kind: 'start-stage', stage, model, provider })
+  out.push({ kind: 'prompt', text: providerPrompt(provider, rec.identifier, stage, factoryRoot, switching && Boolean(rec.stage)) })
   return out
 }
 
-export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig): Action[] {
+export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig, factoryRoot = ''): Action[] {
   if (rec.status === 'done' || rec.status === 'closed') return []
-  if (!rec.stage) return enterStage(rec, firstStage(), obs.contextTokens, cfg)
+  if (!rec.stage) return enterStage(rec, firstStage(), obs.contextTokens, cfg, obs.provider, factoryRoot)
   const run = rec.stages[rec.stage]
   if (run?.status === 'failed') return rec.status === 'failed' ? [] : [{ kind: 'status', status: 'failed' }]
   if (run?.status === 'done' && rec.stageDoneThisTurn && obs.agent === 'done') {
     const next = nextStage(rec.stage, cfg)
-    return next ? enterStage(rec, next, obs.contextTokens, cfg) : [{ kind: 'finish' }]
+    return next ? enterStage(rec, next, obs.contextTokens, cfg, obs.provider, factoryRoot) : [{ kind: 'finish' }]
   }
   // Before the agent picks up a freshly sent prompt it still reports the previous turn as done;
   // a turn that ended while background work runs is also still working.
@@ -117,6 +123,8 @@ export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions
 }
 
 export interface TickOptions {
+  /** Provider state for failover decisions (tests inject it). */
+  providers?: (d: Deps) => import('./providers.ts').ProviderState
   readTokens?: (cwd: string) => number | null
   readBackground?: (cwd: string) => string[]
   sleep?: (ms: number) => void
@@ -159,7 +167,16 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const now = d.store.now()
   const doneAt = agent?.state === 'done' ? (rec.agentDoneAt ?? now) : null
   const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen, backgroundPending: background.length > 0, doneForMs: doneAt === null ? 0 : now - doneAt }
-  let actions = decide(rec, obs, d.cfg)
+  // A prompt queued by the supervisor for a freshly relaunched agent goes in once it is ready.
+  if (rec.pendingPrompt && agent?.state !== 'working' && agentReady(d, term)) {
+    submitPrompt(d, term, rec.pendingPrompt, sleep)
+    rec = d.store.updateTicket(identifier, (t) => ({ ...t, pendingPrompt: null }))
+    return { rec, actions: [], finished: false, turnSeen: false }
+  }
+  // Which provider the next stage runs on is only worked out at a stage boundary.
+  const atBoundary = !rec.stage || (rec.stages[rec.stage]?.status === 'done' && rec.stageDoneThisTurn === true && obs.agent === 'done')
+  if (atBoundary) obs.provider = chooseProvider(d.cfg, (opts.providers ?? providerState)(d), rec.launch?.provider ?? 'claude', now)
+  let actions = decide(rec, obs, d.cfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
   const held = actions.some((a) => a.kind === 'start-stage') && (isPaused(d, now) || projectPaused(d, rec.projectId))
@@ -173,7 +190,11 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
       d.orca.waitIdle(term, 10 * 60_000)
     } else if (a.kind === 'relaunch') {
       const seq = (rec.launch?.seq ?? 0) + 1
-      rec = d.store.updateTicket(identifier, (t) => ({ ...t, launch: { model: a.model, resume: a.resume, seq } }))
+      const from = rec.launch?.provider ?? 'claude'
+      rec = d.store.updateTicket(identifier, (t) => {
+        const next = { ...t, launch: { provider: a.provider, model: a.model, resume: a.resume, seq } }
+        return a.provider !== from ? withHistory(next, { at: now, stage: t.stage ?? null, event: 'switch', provider: a.provider, model: a.model || undefined, note: `${from} → ${a.provider}` }) : next
+      })
       d.orca.send(term, '/exit')
       // `sf agent` in the pane notices the new seq when Claude exits and starts the next one.
       waitFor(() => d.store.getTicket(identifier)?.agentSeq === seq, waitMs, sleep)
@@ -182,12 +203,12 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     } else if (a.kind === 'start-stage') {
       nextSeen = false
       rec = d.store.updateTicket(identifier, (t) => ({
-        ...withHistory(t, { at: d.store.now(), stage: a.stage, event: 'start', model: a.model }),
+        ...withHistory(t, { at: d.store.now(), stage: a.stage, event: 'start', model: a.model || undefined, provider: a.provider }),
         question: null,
         stage: a.stage,
         stageDoneThisTurn: false,
         status: 'running',
-        stages: { ...t.stages, [a.stage]: { status: 'running', model: a.model, startedAt: d.store.now() } }
+        stages: { ...t.stages, [a.stage]: { status: 'running', model: a.model || undefined, provider: a.provider, startedAt: d.store.now() } }
       }))
     } else if (a.kind === 'prompt') {
       submitPrompt(d, term, a.text, sleep)
@@ -264,9 +285,9 @@ export function conduct(d: Deps, identifier: string, opts: ConductOptions): Tick
 
 export function describe(a: Action): string {
   if (a.kind === 'compact') return '→ /compact'
-  if (a.kind === 'relaunch') return `↻ relaunch on ${a.model}${a.resume ? '' : ' (fresh context)'}`
+  if (a.kind === 'relaunch') return `↻ relaunch on ${a.provider !== 'claude' ? `${a.provider} ` : ''}${a.model || 'default model'}${a.resume ? '' : ' (fresh context)'}`
   if (a.kind === 'prompt') return `→ ${a.text}`
-  if (a.kind === 'start-stage') return `▶ stage ${stageDef(a.stage).label} on ${a.model}`
+  if (a.kind === 'start-stage') return `▶ stage ${stageDef(a.stage).label} on ${a.provider && a.provider !== 'claude' ? `${a.provider} ` : ''}${a.model || 'default model'}`
   if (a.kind === 'status') return `status ${a.status}`
   return 'finish'
 }

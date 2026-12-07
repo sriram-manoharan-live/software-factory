@@ -1,8 +1,9 @@
-// The agent pane's process: runs Claude Code for a ticket and relaunches it when the conductor
-// asks for a different model or a fresh context. Each process gets its model from --model, so
-// switching never touches the user's saved default (which Claude's /model would overwrite).
+// The agent pane's process: runs the ticket's agent (Claude Code, Codex or Cursor) and relaunches
+// it when the conductor asks for a different provider, model or a fresh context. Each process gets
+// its model on the command line, so switching never touches the user's saved default model.
 import type { Deps } from './factory.ts'
 import { firstStage, modelFor } from './pipeline.ts'
+import { PROVIDER_LABEL, providerArgs, providerCommand } from './providers.ts'
 import type { LaunchSpec, TicketRecord } from './state.ts'
 
 /** Run a command attached to this terminal; resolves with its exit code. */
@@ -10,14 +11,11 @@ export type Interactive = (cmd: string, args: string[], env: Record<string, stri
 
 export function initialLaunch(rec: Pick<TicketRecord, 'stage' | 'launch' | 'estimate' | 'labels'>, d: Pick<Deps, 'cfg'>): LaunchSpec {
   return {
+    provider: rec.launch?.provider ?? 'claude',
     model: rec.launch?.model ?? modelFor(rec.stage ?? firstStage(), rec, d.cfg),
     resume: Boolean(rec.stage),
     seq: (rec.launch?.seq ?? 0) + 1
   }
-}
-
-export function claudeArgs(d: Pick<Deps, 'cfg'>, l: LaunchSpec): string[] {
-  return ['--model', l.model, '--permission-mode', d.cfg.agent.permissionMode, ...(l.resume ? ['--continue'] : [])]
 }
 
 /**
@@ -34,8 +32,10 @@ export function agentLoop(d: Deps, identifier: string, spawn: Interactive, log: 
     const l = rec.launch
     lastSeq = l.seq
     d.store.updateTicket(identifier, (t) => ({ ...t, agentSeq: l.seq }))
-    log(`${identifier}: launching ${d.cfg.agent.command} on ${l.model}${l.resume ? ' (continuing conversation)' : ' (fresh context)'}`)
+    const provider = l.provider ?? 'claude'
+    const cmd = providerCommand(d.cfg, provider, d.run) ?? (provider === 'claude' ? d.cfg.agent.command : d.cfg.providers[provider].command)
+    log(`${identifier}: launching ${PROVIDER_LABEL[provider]} on ${l.model || 'its default model'}${l.resume ? ' (continuing conversation)' : ' (fresh context)'}`)
     launched++
-    spawn(d.cfg.agent.command, claudeArgs(d, l), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(d.cfg.agent.autoCompactPct) })
+    spawn(cmd, providerArgs(d.cfg, provider, l.model || null, l.resume), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(d.cfg.agent.autoCompactPct) })
   }
 }

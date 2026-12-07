@@ -26,6 +26,45 @@ Supervisor (sf supervise, its own Orca pane): agent cap, usage throttle, auto-st
 Combo testing (sf combo): several features merged onto main in one workspace, tested together
 ```
 
+## Agent providers and failover
+
+Tickets run on **Claude Code** by default, with **Codex** and **Cursor** as fallbacks
+(`providers.order`, default `claude → codex → cursor`).
+
+- At every stage boundary the conductor picks the first provider that is **installed**, under
+  `providers.switchAtPct` (80%) of its usage limits as Orca reports them, and **not rate-limited**.
+  If it's the same provider, the conversation continues. If it's a different one, a fresh session
+  starts with a hand-off prompt (the ticket's plan, the branch's commits, `sf history`) and the
+  same stage instructions. Non-Claude agents read `skills/sf-stage/SKILL.md` directly and do the
+  `/simplify`, `/security-review` and `/code-review` work themselves.
+- If a Claude agent **hits** a rate limit mid-stage, the supervisor moves that ticket to the next
+  usable provider immediately (event `switched-provider`). It only pauses when no provider can
+  take the work.
+- When Claude is back under its limit, the next stage returns to Claude.
+- **Where you see the agent:** the left-pane name (`· codex` when it isn't Claude), each Action
+  Center card, the drawer (the agent pill, plus which agent ran each stage), the supervisor's agent
+  table and failover-order row (usage and why a provider is unavailable), ticket history (`switch`
+  entries), and the plugin card and list.
+- `providers.codex.command` `auto` uses the Codex CLI that Orca manages. Cursor needs the
+  `cursor-agent` CLI installed. Set `providers.<id>.model` to choose a model (empty = the provider's
+  default).
+
+## Links
+
+The Action Center runs at **http://127.0.0.1:4777/**. Start it in its own Orca pane, which keeps
+running after any terminal session ends:
+
+```bash
+sf web start
+sf link                         # one link per project
+sf link <project> --stage 2     # a dependency-stage lane, highlighted and scrolled into view
+sf link <project> --ticket SRI-12   # a ticket, with its drawer open
+```
+
+Click a lane title (`STAGE n … 🔗`) or "🔗 Copy link to this ticket" in the drawer to copy a link.
+The plugin has **Project panel** and **Stage n lane** links on each project, and **Open in Action
+Center** on each ticket.
+
 ## Project runs and decisions
 
 - **Start project** sets the project's run to *running*. The supervisor then starts the ready
@@ -148,6 +187,9 @@ being asked.
 | See status | `sf status [<ID>]`, `sf graph <project>` | dependency tree, drawer | panel, status bar | Sidebar name 🟡/🔴/✅ + board column |
 | Close a done ticket's workspace | `sf close <ID>` | ✕ on the card | **Close workspace** | |
 | Supervisor: start, status, max agents, auto-start | `sf supervisor start\|status\|set` | supervisor panel | | |
+| See which agent runs a ticket | `sf status`, `sf history <ID>` | card, drawer pill, supervisor table | card, list | Left-pane name shows `· codex` / `· cursor` |
+| Fail over to another agent provider | config `providers.order` | failover-order row | | Conductor at stage boundaries; supervisor on a rate-limit hit |
+| Link to a project, lane or ticket | `sf link …`, `sf web start` | lane 🔗, ticket 🔗 | Project panel / Stage lane / Open in Action Center | |
 
 ## Status colors
 

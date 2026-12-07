@@ -43,6 +43,7 @@ export type StageRunStatus = 'running' | 'done' | 'failed' | 'skipped'
 export interface StageRun {
   status: StageRunStatus
   model?: string
+  provider?: string
   startedAt?: number
   finishedAt?: number
   note?: string
@@ -50,6 +51,8 @@ export interface StageRun {
 
 /** What the agent pane should run: the conductor bumps seq to ask for a relaunch. */
 export interface LaunchSpec {
+  /** Agent provider (default claude for records written before providers existed). */
+  provider?: 'claude' | 'codex' | 'cursor'
   model: string
   resume: boolean // continue the previous conversation (false = fresh context)
   seq: number
@@ -67,8 +70,9 @@ export interface Question {
 export interface HistoryEntry {
   at: number
   stage: StageId | null
-  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input'
+  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input' | 'switch'
   model?: string
+  provider?: string
   note?: string
   run?: number
 }
@@ -100,6 +104,8 @@ export interface TicketRecord {
   run?: number
   /** Last time the conductor ticked (the supervisor restarts stale conductors). */
   conductorBeat?: number
+  /** A prompt to submit once a freshly (re)launched agent is ready (provider failover mid-stage). */
+  pendingPrompt?: string | null
   /** Reset time of the rate limit this ticket was last reported for (event de-duplication). */
   rateLimitedUntil?: number | null
   /** Process id of the conductor driving this ticket (only one may run). */

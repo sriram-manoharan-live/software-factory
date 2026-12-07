@@ -3,7 +3,21 @@ const STATUS = {
   blocked: 'Blocked', ready: 'Ready', running: 'Running', needs_input: 'Needs input', failed: 'Failed', done: 'Done', closed: 'Closed'
 }
 const SVG = 'http://www.w3.org/2000/svg'
-const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null }
+const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null, focusStage: null }
+const PROVIDER = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }
+const agentLabel = (provider, model) => `${PROVIDER[provider] ?? provider ?? '?'}${model ? ` · ${String(model).replace('claude-', '')}` : ''}`
+
+/** #<project>, #<project>/stage/<n> (1-based lane) or #<project>/ticket/<ID>. */
+function parseHash() {
+  const [project, kind, arg] = decodeURIComponent(location.hash.slice(1)).split('/')
+  return { project: project || null, stage: kind === 'stage' ? Number(arg) : null, ticket: kind === 'ticket' ? arg : null }
+}
+function linkFor(project, kind, arg) {
+  return `${location.origin}/#${encodeURIComponent(project)}${kind ? `/${kind}/${arg}` : ''}`
+}
+async function copyLink(url) {
+  try { await navigator.clipboard.writeText(url); toast(`Link copied: ${url}`) } catch { toast(url) }
+}
 
 const $ = (s) => document.querySelector(s)
 function el(tag, attrs = {}, ...kids) {
@@ -47,11 +61,15 @@ async function loadProjects() {
   )
 }
 
-async function openProject(id) {
+async function openProject(id, route = {}) {
   state.current = id
-  location.hash = id
+  state.focusStage = route.stage ?? null
+  if (route.ticket) state.selected = route.ticket
+  const want = route.ticket ? `${id}/ticket/${route.ticket}` : route.stage ? `${id}/stage/${route.stage}` : id
+  if (decodeURIComponent(location.hash.slice(1)) !== want) history.replaceState(null, '', `#${want}`)
   await refresh()
   loadProjects()
+  if (route.stage) document.getElementById(`lane-${route.stage}`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'center' })
 }
 
 async function refresh() {
@@ -183,12 +201,15 @@ function renderSupervisor(projectId) {
         sup.running ? null : el('button', { class: 'btn primary', on: { click: async () => { await call('POST', '/api/supervisor/start', {}); toast('Supervisor started in Orca'); setTimeout(refresh, 3000) } } }, '▶ Start supervisor'))),
     s?.paused ? el('div', { class: 'callout' }, `Paused: ${s.pauseReason}${s.pauseUntil ? ` until ${fmtTime(s.pauseUntil)}` : ''}. Running stages finish; new stages and starts wait.`) : null,
     el('div', { class: 'sup-grid' },
-      el('div', {}, meter('Session usage', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Weekly usage', s?.usage?.weeklyPct, sup.limits.weeklyPausePct)),
+      el('div', {}, meter('Claude session', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Claude weekly', s?.usage?.weeklyPct, sup.limits.weeklyPausePct),
+        el('div', { class: 'muted', style: 'margin-top:8px' }, 'Agent failover order'),
+        el('div', { class: 'row', style: 'margin-top:4px' }, ...(s?.providers ?? []).map((p, i) => el('span', { class: `pill ${p.unavailable ? 'off' : 'on'}`, title: p.unavailable ?? 'available' },
+          `${i + 1}. ${PROVIDER[p.id] ?? p.id}${p.pct != null ? ` ${p.pct}%` : ''}${p.unavailable ? ` — ${p.unavailable}` : ' ✓'}`)))),
       el('div', {}, el('div', { class: 'muted' }, `Agents in this project (${agents.length})`),
         agents.length ? el('table', { class: 'agents' }, el('tbody', {}, ...agents.map((a) => el('tr', {},
           el('td', {}, el('span', { class: 'dot', style: `--c:${cssVar(a.status)}` }, a.id)),
           el('td', {}, a.stageLabel ?? '-'), el('td', { class: 'muted' }, a.agentState ?? '-'),
-          el('td', { class: 'muted' }, (a.model ?? '-').replace('claude-', '')), el('td', { class: 'muted' }, a.retries ? `${a.retries} retries` : ''))))) : el('div', { class: 'muted' }, 'none running')),
+          el('td', {}, el('span', { class: 'pill' }, agentLabel(a.provider, a.model))), el('td', { class: 'muted' }, a.retries ? `${a.retries} retries` : ''))))) : el('div', { class: 'muted' }, 'none running')),
       el('div', {}, el('div', { class: 'muted' }, 'Recent supervisor events'),
         events.length ? el('ul', { class: 'events' }, ...events.map((e) => el('li', {}, el('span', { class: 'muted' }, `${fmtTime(e.at)} `), el('b', {}, e.kind), ` ${e.message}`))) : el('div', { class: 'muted' }, 'nothing yet'))))
 }
@@ -199,7 +220,11 @@ function renderGraph(v) {
   v.levels.forEach((ids, i) => {
     const first = L.nodes[ids[0]]
     const cur = v.level === i && v.project.run?.state === 'running'
-    svg.append(el('svg:text', { x: first.x, y: -4, class: 'sub', fill: cur ? 'var(--s-running)' : 'currentColor', 'font-size': 11, opacity: cur ? 1 : 0.6, 'font-weight': cur ? 700 : 400 }, `${cur ? '▶ ' : ''}STAGE ${i + 1} · ${ids.length} parallel${v.level !== null && i < v.level ? ' · done' : ''}`))
+    const focused = state.focusStage === i + 1
+    const lastNode = L.nodes[ids[ids.length - 1]]
+    if (focused) svg.append(el('svg:rect', { x: first.x - 8, y: -18, width: first.w + 16, height: lastNode.y + lastNode.h - first.y + 30, rx: 10, class: 'lane-focus' }))
+    svg.append(el('svg:text', { id: `lane-${i + 1}`, x: first.x, y: -4, class: 'sub lane-label', fill: cur ? 'var(--s-running)' : 'currentColor', 'font-size': 11, opacity: cur || focused ? 1 : 0.6, 'font-weight': cur ? 700 : 400, on: { click: () => copyLink(linkFor(v.project.id, 'stage', i + 1)) } },
+      el('svg:title', {}, 'Copy a link to this lane'), `${cur ? '▶ ' : ''}STAGE ${i + 1} · ${ids.length} parallel${v.level !== null && i < v.level ? ' · done' : ''} 🔗`))
   })
   for (const e of L.edges) {
     const hot = v.tickets.find((t) => t.id === e.from)?.status === 'done'
@@ -215,7 +240,7 @@ function renderGraph(v) {
       el('svg:rect', { width: 5, height: n.h, rx: 2.5, fill: t.color }),
       el('svg:text', { x: 14, y: 20, class: 'id' }, `${t.status === 'done' || t.status === 'closed' ? '✓ ' : ''}${t.id}`),
       el('svg:text', { x: 14, y: 38 }, t.title.length > 28 ? `${t.title.slice(0, 27)}…` : t.title),
-      el('svg:text', { x: 14, y: 56, class: 'sub' }, `${STATUS[t.status]}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''}${piped ? ` · ${doneStages}/${t.stages.length}` : ''}`)
+      el('svg:text', { x: 14, y: 56, class: 'sub' }, `${STATUS[t.status]}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''}${piped ? ` · ${doneStages}/${t.stages.length}` : ''}${t.hasTerminal && t.provider ? ` · ${PROVIDER[t.provider] ?? t.provider}` : ''}`)
     )
     // Stage bar only for tickets that have been through the pipeline.
     if (piped) t.stages.forEach((s, i) => g.append(el('svg:rect', { x: 14 + i * 15, y: 62, width: 12, height: 3, rx: 1.5, fill: s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)' })))
@@ -255,12 +280,15 @@ function renderDrawer(id) {
     el('h3', {}, t.id), el('div', {}, t.title),
     el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'Linear'), t.prUrl ? ' · ' : '', t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : '', ` · ${t.linearState}`),
     el('div', { class: 'muted', style: 'margin-top:8px' }, `Blocked by: ${t.blockedBy.join(', ') || 'nothing'} · Blocks: ${t.blocks.join(', ') || 'nothing'}`),
-    t.hasTerminal ? el('div', { class: 'muted', style: 'margin-top:4px' }, `Agent: ${t.agentState ?? 'starting'} · ${(t.model ?? '?').replace('claude-', '')}${t.retries ? ` · ${t.retries} automatic retries` : ''}`) : null,
+    t.hasTerminal ? el('div', { style: 'margin-top:6px' }, el('span', { class: 'pill' }, agentLabel(t.provider, t.model)), el('span', { class: 'muted' }, ` ${t.agentState ?? 'starting'}${t.retries ? ` · ${t.retries} automatic retries` : ''}`)) : null,
+    el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: linkFor(state.current, 'ticket', t.id), on: { click: (e) => { e.preventDefault(); copyLink(linkFor(state.current, 'ticket', t.id)) } } }, '🔗 Copy link to this ticket')),
     pct === null ? null : el('div', { style: 'margin-top:10px' }, `Context ${pct}%${pct >= 60 ? ' — compaction due at next stage' : ''}`, el('div', { class: `meter${pct >= 80 ? ' hot' : pct >= 60 ? ' warn' : ''}` }, el('i', { style: `width:${pct}%` }))),
     questionView(t, false),
     el('ol', { class: 'stages' }, ...t.stages.map((s) => {
-      const model = state.pipeline?.stages.find((x) => x.id === s.id)?.model
-      return el('li', { class: s.status }, el('span', { class: 'dot', style: `--c:${s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)'}` }), s.label, el('span', { class: 'muted' }, model ? ` · ${model.replace('claude-', '')}` : ''))
+      // The agent that ran (or runs) this stage; the configured model for stages not reached yet.
+      const ran = s.provider || s.model ? agentLabel(s.provider ?? 'claude', s.model) : null
+      const planned = state.pipeline?.stages.find((x) => x.id === s.id)?.model
+      return el('li', { class: s.status }, el('span', { class: 'dot', style: `--c:${s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)'}` }), s.label, el('span', { class: ran ? '' : 'muted' }, ran ? ` · ${ran}` : planned ? ` · ${planned.replace('claude-', '')}` : ''))
     })),
     prompt,
     el('div', { class: 'row' },
@@ -279,9 +307,13 @@ async function main() {
   renderLegend()
   state.pipeline = await call('GET', '/api/pipeline').catch(() => null)
   await loadProjects()
-  const fromHash = decodeURIComponent(location.hash.slice(1))
-  if (fromHash) openProject(fromHash)
+  const route = parseHash()
+  if (route.project) openProject(route.project, route)
   else if (state.projects.length === 1) openProject(state.projects[0].id)
+  window.addEventListener('hashchange', () => {
+    const r = parseHash()
+    if (r.project) openProject(r.project, r)
+  })
   setInterval(refresh, 5000)
 }
 main()

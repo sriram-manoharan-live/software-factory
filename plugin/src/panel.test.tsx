@@ -146,3 +146,20 @@ test('a waiting ticket without a captured question shows the generic callout', a
   assert.equal(view.find({ text: /History/ }), null)
   await view.unmount()
 })
+
+test('agent shown on the card and list; Action Center links open the project, lane and ticket', async () => {
+  const { h } = host()
+  const view = await mount(panel, { host: h })
+  assert.ok(view.find({ text: 'Agent: Codex' }))
+  assert.ok(view.find({ text: /SRI-2 Build the API/ }))
+  await view.press({ text: 'Open in Action Center' })
+  assert.match(JSON.stringify(h.callsOf('shell.openExternal').at(-1)), /#p1\/ticket\/SRI-2/)
+  await view.press({ text: 'Stage 2 lane' })
+  assert.match(JSON.stringify(h.callsOf('shell.openExternal').at(-1)), /#p1\/stage\/2/)
+  const before = h.callsOf('shell.openExternal').length
+  await view.press({ text: 'Project panel' })
+  assert.equal(h.callsOf('shell.openExternal').length, before + 1)
+  await view.press({ text: /SRI-4 Wire the UI/ })
+  assert.ok(view.find({ text: 'No agent yet' }))
+  await view.unmount()
+})

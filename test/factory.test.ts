@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { agentReady, conduct, conductTick, decide, describe, enterStage, pendingInput, resumeInterrupted, waitFor } from '../src/conductor.ts'
-import { agentLoop, claudeArgs, initialLaunch } from '../src/agent.ts'
+import { agentLoop, initialLaunch } from '../src/agent.ts'
+import { providerArgs } from '../src/providers.ts'
 import { actOnTicket, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus } from '../src/factory.ts'
 import { STAGE_IDS } from '../src/config.ts'
 import type { TicketRecord } from '../src/state.ts'
@@ -107,7 +108,7 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   assert.equal(wt.displayName, '🟡 SRI-1 Scaffold')
   assert.equal(wt.status, 'in-progress')
   assert.match(d.world.terminals[rec.agentTerminal!].command, /sf\.ts' agent SRI-1$/)
-  assert.deepEqual(rec.launch, { model: 'claude-opus-5-5', resume: false, seq: 1 })
+  assert.deepEqual(rec.launch, { provider: 'claude', model: 'claude-opus-5-5', resume: false, seq: 1 })
   assert.match(d.world.terminals[rec.conductorTerminal!].command, /sf\.ts' conduct SRI-1$/)
   assert.equal(d.world.issues['SRI-1'].state.name, 'In Progress')
   assert.throws(() => startTicket(d, 'SRI-1'), /already running/)
@@ -133,7 +134,7 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   const re = startTicket(d, 'SRI-1', { force: true })
   assert.equal(Object.keys(d.world.worktrees).length, before)
   assert.equal(re.stage, 'qa')
-  assert.deepEqual(re.launch, { model: 'claude-opus-5-5', resume: true, seq: 2 }, 'restart continues the conversation')
+  assert.deepEqual(re.launch, { provider: 'claude', model: 'claude-opus-5-5', resume: true, seq: 2 }, 'restart continues the conversation')
 })
 
 test('tickets: report stage, act, QA report, close', () => {
@@ -223,12 +224,12 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   // first stage: the agent was launched on the plan model, so just start and prompt
   const opus = { model: 'claude-opus-5-5', resume: false, seq: 1 }
   const first = decide(base({ stage: null, launch: opus }), obs('done', false), cfg)
-  assert.deepEqual(first, [{ kind: 'start-stage', stage: 'plan', model: 'claude-opus-5-5' }, { kind: 'prompt', text: '/sf-stage SRI-1 plan' }])
+  assert.deepEqual(first, [{ kind: 'start-stage', stage: 'plan', model: 'claude-opus-5-5', provider: 'claude' }, { kind: 'prompt', text: '/sf-stage SRI-1 plan' }])
   assert.deepEqual(decide(base({ stage: null }), obs(null, false), cfg).map((a) => a.kind), ['start-stage', 'prompt'])
 
   // advance: a different model means a relaunch that keeps the conversation
   const adv = decide(base({ stage: 'plan', launch: opus, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }), obs('done'), cfg)
-  assert.deepEqual(adv.slice(0, 2), [{ kind: 'relaunch', model: 'claude-sonnet-5-5', resume: true }, { kind: 'start-stage', stage: 'implement', model: 'claude-sonnet-5-5' }])
+  assert.deepEqual(adv.slice(0, 2), [{ kind: 'relaunch', model: 'claude-sonnet-5-5', resume: true, provider: 'claude' }, { kind: 'start-stage', stage: 'implement', model: 'claude-sonnet-5-5', provider: 'claude' }])
   // complex ticket stays on opus: no relaunch
   const complex = decide(base({ stage: 'plan', launch: opus, estimate: 8, stageDoneThisTurn: true, stages: { plan: { status: 'done' } } }), obs('done'), cfg)
   assert.deepEqual(complex.map((a) => a.kind), ['start-stage', 'prompt'])
@@ -236,8 +237,8 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   const toAdvisor = enterStage(base({ stage: 'commit_push', launch: { ...opus, model: 'claude-haiku-5-5' } }), 'advisor', null, cfg)
   assert.equal(toAdvisor[0].kind, 'compact')
   assert.match((toAdvisor[0] as { text: string }).text, /^\/compact Keep: ticket SRI-1/)
-  assert.deepEqual(toAdvisor[1], { kind: 'relaunch', model: 'claude-opus-5-5', resume: true })
-  assert.deepEqual(enterStage(base({ stage: 'push', launch: { ...opus, model: 'claude-sonnet-5-5' } }), 'qa', null, cfg)[0], { kind: 'relaunch', model: 'claude-sonnet-5-5', resume: false })
+  assert.deepEqual(toAdvisor[1], { kind: 'relaunch', model: 'claude-opus-5-5', resume: true, provider: 'claude' })
+  assert.deepEqual(enterStage(base({ stage: 'push', launch: { ...opus, model: 'claude-sonnet-5-5' } }), 'qa', null, cfg)[0], { kind: 'relaunch', model: 'claude-sonnet-5-5', resume: false, provider: 'claude' })
   assert.equal(enterStage(base({ stage: 'plan', launch: opus }), 'implement', 190_000, cfg)[0].kind, 'compact')
   // finish after the last stage
   assert.deepEqual(decide(base({ stage: 'merge', stageDoneThisTurn: true, stages: { merge: { status: 'done' } } }), obs('done'), cfg), [{ kind: 'finish' }])
@@ -258,8 +259,8 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   assert.deepEqual(decide(base({ stage: 'qa', status: 'failed', stages: { qa: { status: 'failed' } } }), obs('done'), cfg), [])
 
   assert.equal(describe({ kind: 'compact', text: '/compact Keep: x' }), '→ /compact')
-  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: true }), '↻ relaunch on m')
-  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: false }), '↻ relaunch on m (fresh context)')
+  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: true, provider: 'claude' }), '↻ relaunch on m')
+  assert.equal(describe({ kind: 'relaunch', model: 'm', resume: false, provider: 'claude' }), '↻ relaunch on m (fresh context)')
   assert.equal(describe({ kind: 'prompt', text: '/sf-stage X qa' }), '→ /sf-stage X qa')
   assert.equal(describe({ kind: 'start-stage', stage: 'qa', model: 'm' }), '▶ stage Manual QA on m')
   assert.equal(describe({ kind: 'status', status: 'failed' }), 'status failed')
@@ -400,13 +401,13 @@ test('agent loop: launches on the requested model and relaunches on each new seq
     ['claude', '--model', 'claude-opus-5-5', '--permission-mode', 'auto', '75'],
     ['claude', '--model', 'claude-sonnet-5-5', '--permission-mode', 'auto', '--continue', '75']
   ])
-  assert.match(logs[0], /launching claude on claude-opus-5-5 \(fresh context\)/)
+  assert.match(logs[0], /launching Claude Code on claude-opus-5-5 \(fresh context\)/)
   assert.match(logs[1], /claude-sonnet-5-5 \(continuing conversation\)/)
   assert.equal(d.store.getTicket('SRI-1')!.agentSeq, 2)
   assert.equal(agentLoop(d, 'SRI-404', () => 0, () => {}), 0)
-  assert.deepEqual(claudeArgs(d, { model: 'm', resume: true, seq: 1 }), ['--model', 'm', '--permission-mode', 'auto', '--continue'])
-  assert.deepEqual(initialLaunch({ stage: null, estimate: 9 }, d), { model: 'claude-opus-5-5', resume: false, seq: 1 })
-  assert.deepEqual(initialLaunch({ stage: 'implement', estimate: 1 }, d), { model: 'claude-sonnet-5-5', resume: true, seq: 1 })
+  assert.deepEqual(providerArgs(d.cfg, 'claude', 'm', true), ['--model', 'm', '--permission-mode', 'auto', '--continue'])
+  assert.deepEqual(initialLaunch({ stage: null, estimate: 9 }, d), { provider: 'claude', model: 'claude-opus-5-5', resume: false, seq: 1 })
+  assert.deepEqual(initialLaunch({ stage: 'implement', estimate: 1 }, d), { provider: 'claude', model: 'claude-sonnet-5-5', resume: true, seq: 1 })
 })
 
 test('conductor: unsent prompt gets a second Enter; relaunch waits are bounded', () => {

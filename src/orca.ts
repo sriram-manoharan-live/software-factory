@@ -129,6 +129,15 @@ export class Orca {
     }
   }
 
+  /** Every provider's usage windows as Orca reports them (`rateLimits`), or null. */
+  rateLimits(): Record<string, unknown> | null {
+    try {
+      return this.call<{ rateLimits?: Record<string, unknown> }>(['account', 'list']).rateLimits ?? null
+    } catch {
+      return null
+    }
+  }
+
   /** Whether Codex is signed in on this host (accounts or the system default). */
   codexSignedIn(): boolean {
     try {

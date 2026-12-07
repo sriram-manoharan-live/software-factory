@@ -76,6 +76,11 @@ ul.events { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 3
 .decision .answer { flex: 1; min-width: 160px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 h4 { margin: 14px 0 6px; }
 table.hist td { font-size: 12px; white-space: normal; vertical-align: top; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 10%, transparent); white-space: nowrap; }
+.pill.off { opacity: .55; background: transparent; }
+.pill.on { border-color: color-mix(in srgb, var(--s-done) 60%, var(--line)); }
+svg .lane-label { cursor: pointer; }
+svg .lane-focus { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-dasharray: 4 3; }
 @media (max-width: 800px) {
   .shell { grid-template-columns: 1fr; }
   .projects { border-right: 0; border-bottom: 1px solid var(--line); }

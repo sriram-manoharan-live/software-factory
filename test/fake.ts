@@ -44,6 +44,8 @@ export class World {
   agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null; lastAssistantMessage?: string }[] = []
   onSend: ((handle: string, text: string) => void) | null = null
   ghRepos = new Set<string>()
+  /** CLIs `which` finds (agent providers). */
+  installed = new Set<string>(['claude'])
   account: Record<string, unknown> = { codex: { accounts: [], systemDefault: { hasAuth: false } }, rateLimits: { claude: { session: { usedPercent: 10, resetsAt: 9_000_000 }, weekly: { usedPercent: 5, resetsAt: 99_000_000 } } } }
   gitRemotes: Record<string, string> = {}
   calls: Call[] = []
@@ -98,6 +100,7 @@ export class World {
     if (cmd === 'orca') return this.orca(args.filter((a) => a !== '--json'), opts)
     if (cmd === 'gh') return this.gh(args)
     if (cmd === 'git') return this.git(args, opts)
+    if (cmd === 'which') return this.installed.has(args[0]) ? { code: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' }
     return { code: 127, stdout: '', stderr: `${cmd}: not found` }
   }
 
@@ -304,7 +307,9 @@ export function makeDeps(opts: { world?: World; cfg?: Partial<FactoryConfig>; fe
     linear: { ...base.linear, workspaceId: 'ws1', teamKey: 'SRI', apiKeyFile: join(home, 'linear.key'), ...opts.cfg?.linear },
     orca: { bin: 'orca', projectsRoot: join(home, 'projects') },
     github: { owner: 'octo', visibility: 'private', ...opts.cfg?.github },
-    pipeline: { ...base.pipeline, pollMs: 0, ...opts.cfg?.pipeline }
+    pipeline: { ...base.pipeline, pollMs: 0, ...opts.cfg?.pipeline },
+    // Deterministic providers: Codex is not installed unless a test says so.
+    providers: { ...base.providers, codex: { command: '/nonexistent/codex', model: '' }, ...opts.cfg?.providers }
   }
   let t = 1_000
   const now = opts.now ?? (() => ++t)

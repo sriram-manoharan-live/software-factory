@@ -73,6 +73,17 @@ export interface FactoryConfig {
     /** Pause after an agent hits a rate limit, when the reset time cannot be read. */
     rateLimitCooldownMs: number
   }
+  /**
+   * Agent providers in failover order. Before each stage the first provider that is installed,
+   * under switchAtPct of its usage limits and not rate-limited is used.
+   */
+  providers: {
+    order: ('claude' | 'codex' | 'cursor')[]
+    switchAtPct: number
+    /** command 'auto' = the Codex CLI Orca manages. model '' = the provider's default. */
+    codex: { command: string; model: string }
+    cursor: { command: string; model: string }
+  }
   review: {
     /** Adversarial reviewer: codex when signed in (auto), else a different Claude model than the author. */
     adversary: 'auto' | 'codex' | 'claude'
@@ -133,6 +144,12 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       weeklyPausePct: 90,
       rateLimitCooldownMs: 15 * 60_000
     },
+    providers: {
+      order: ['claude', 'codex', 'cursor'],
+      switchAtPct: 80,
+      codex: { command: 'auto', model: '' },
+      cursor: { command: 'cursor-agent', model: '' }
+    },
     review: { adversary: 'auto', adversaryModels: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5'], copilot: true, copilotWaitMs: 10 * 60_000 },
     server: { host: '127.0.0.1', port: 4777 }
   }
@@ -172,5 +189,6 @@ export function validateConfig(cfg: FactoryConfig): void {
   if (cfg.agent.autoCompactPct < 10 || cfg.agent.autoCompactPct > 95) problems.push('agent.autoCompactPct must be 10..95')
   if (!Number.isInteger(cfg.supervisor.maxAgents) || cfg.supervisor.maxAgents < 1) problems.push('supervisor.maxAgents must be a positive integer')
   if (!['auto', 'codex', 'claude'].includes(cfg.review.adversary)) problems.push('review.adversary must be auto, codex or claude')
+  if (!cfg.providers.order.length || cfg.providers.order.some((p) => !['claude', 'codex', 'cursor'].includes(p))) problems.push('providers.order must list claude, codex and/or cursor')
   if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)
 }

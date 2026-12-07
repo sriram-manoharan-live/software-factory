@@ -32,10 +32,13 @@ export const STATUS_ICON: Record<TicketStatus, string> = {
 }
 
 /** Name shown for the ticket's workspace in Orca's left pane. */
-export function sidebarName(identifier: string, title: string, status: TicketStatus, stageLabel?: string | null): string {
+export function sidebarName(identifier: string, title: string, status: TicketStatus, stageLabel?: string | null, provider?: string | null): string {
   const short = title.length > 40 ? `${title.slice(0, 39)}…` : title
-  const stage = stageLabel && (status === 'running' || status === 'needs_input') ? ` · ${stageLabel}` : ''
-  return `${STATUS_ICON[status]} ${identifier} ${short}${stage}`
+  const live = status === 'running' || status === 'needs_input'
+  const stage = stageLabel && live ? ` · ${stageLabel}` : ''
+  // Name the agent when it is not the default one (Claude), so a failover is visible in the pane.
+  const agent = provider && provider !== 'claude' && live ? ` · ${provider}` : ''
+  return `${STATUS_ICON[status]} ${identifier} ${short}${stage}${agent}`
 }
 
 /**

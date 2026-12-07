@@ -13,6 +13,7 @@ import {
   host,
   IconButton,
   Input,
+  Link,
   List,
   ListItem,
   on,
@@ -128,6 +129,10 @@ function TicketCard({ t }: { t: TicketRow }) {
   return (
     <Card title={`${t.icon} ${t.id} · ${t.title}`} description={`${t.project} · ${t.label}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''}${t.run ? ` · run ${t.run}` : ''}`}>
       <Stack gap="sm">
+        <Row justify="between" align="center">
+          <Text size="xs" tone="accent">{t.agent ? `Agent: ${t.agent}` : 'No agent yet'}</Text>
+          <Link onPress={() => shell.openExternal(t.link)}>Open in Action Center</Link>
+        </Row>
         <Progress label={`Pipeline ${t.done}/${t.total}`} value={Math.round((t.done / t.total) * 100)} />
         {t.status === 'needs_input' ? (
           t.question ? (
@@ -205,6 +210,10 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
                 {p.last}
               </Text>
             ) : null}
+            <Row gap="sm" wrap>
+              <Link onPress={() => shell.openExternal(p.link)}>Project panel</Link>
+              {p.laneLink ? <Link onPress={() => shell.openExternal(p.laneLink as string)}>{`Stage ${(p.stage as number) + 1} lane`}</Link> : null}
+            </Row>
             <Row gap="xs" wrap>
               {p.state === 'running' ? (
                 <Button size="sm" icon="pause" onPress={() => projectAction(p, 'pause')}>
@@ -271,7 +280,7 @@ export default function Panel() {
           {list.map((t) => (
             <ListItem
               title={`${t.icon} ${t.id} ${t.title}`}
-              description={`${t.label}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''} · ${t.done}/${t.total}${t.question ? ' · decision needed' : ''}${t.compactDue ? ' · compact soon' : ''}`}
+              description={`${t.label}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''} · ${t.done}/${t.total}${t.agent && (t.status === 'running' || t.status === 'needs_input') ? ` · ${t.agent}` : ''}${t.question ? ' · decision needed' : ''}${t.compactDue ? ' · compact soon' : ''}`}
               current={t.id === current?.id}
               onPress={() => set(selected, t.id === sel ? null : t.id)}
             />

@@ -9,7 +9,7 @@ import { setSettings, settings, startSupervisorPane, supervise, type SupervisorS
 import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
-import { actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
+import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { STATUS_ICON } from './status.ts'
@@ -91,6 +91,8 @@ Combo testing
 
 Action Center
   sf serve [--port <n>]             Web app on http://127.0.0.1:4777
+  sf web start                      Run it in its own Orca pane (stays up)
+  sf link [project] [--stage <n>] [--ticket <ID>]   Deep links to a project, a stage lane or a ticket
 `
 
 const need = (v: string | undefined, what: string): string => {
@@ -409,6 +411,27 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       if (typeof r.passed !== 'number' || typeof r.failed !== 'number' || typeof r.summary !== 'string') throw new Error('report needs passed, failed, summary, details')
       print(`posted combo results to ${postComboReport(d, m, { ...r, details: String(r.details ?? '') }).join(', ')}`)
       return r.failed === 0 ? 0 : 2
+    }
+
+    case 'web': {
+      if (sub === 'start') {
+        const term = startWebPane(d)
+        print(`Action Center running in Orca terminal ${term}\n${actionCenterLink(d)}`)
+        return 0
+      }
+      throw new Error(`unknown: sf web ${sub ?? ''}`)
+    }
+
+    case 'link': {
+      // sf link [project] [--stage <n>] [--ticket <ID>]; with no project, one link per project
+      if (!sub) {
+        print(actionCenterLink(d))
+        for (const p of d.store.listProjects()) print(`${p.name}: ${actionCenterLink(d, p.id)}`)
+        return 0
+      }
+      const stage = typeof flags.stage === 'string' ? Number(flags.stage) : undefined
+      print(actionCenterLink(d, sub, { stage, ticket: typeof flags.ticket === 'string' ? flags.ticket : undefined }))
+      return 0
     }
 
     case 'serve': {

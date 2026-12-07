@@ -82,6 +82,7 @@ export interface TicketRecord {
   question?: Question | null
   history?: HistoryEntry[]
   run?: number
+  launch?: { provider?: string; model?: string }
   updatedAt: number
 }
 
@@ -101,6 +102,9 @@ export interface ProjectRow {
   stage: number | null
   planned: boolean
   last: string | null
+  link: string
+  /** Link to the lane of the stage being worked (null when none). */
+  laneLink: string | null
 }
 
 export interface StageRow {
@@ -131,7 +135,23 @@ export interface TicketRow {
   question: Question | null
   history: HistoryEntry[]
   run: number
+  /** Agent currently running the ticket, e.g. "Codex · gpt-5" (null before it starts). */
+  agent: string | null
+  link: string
   updatedAt: number
+}
+
+export const PROVIDER_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }
+
+export function agentLabel(launch: TicketRecord['launch']): string | null {
+  if (!launch) return null
+  const p = launch.provider ?? 'claude'
+  return `${PROVIDER_LABEL[p] ?? p}${launch.model ? ` · ${launch.model.replace('claude-', '')}` : ''}`
+}
+
+/** Action Center deep link: a project, one of its stage lanes (1-based), or a ticket. */
+export function actionCenterLink(base: string, project: string, kind?: 'stage' | 'ticket', arg?: string | number): string {
+  return `${base.replace(/\/+$/, '')}/#${encodeURIComponent(project)}${kind ? `/${kind}/${arg}` : ''}`
 }
 
 export interface Snapshot {
@@ -154,7 +174,7 @@ export function contextPct(tokens: number | null | undefined): number | null {
 
 const ORDER: TicketStatus[] = ['needs_input', 'failed', 'running', 'ready', 'blocked', 'done', 'closed']
 
-export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, warnPct: number): TicketRow {
+export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, warnPct: number, base = ''): TicketRow {
   const pct = contextPct(t.contextTokens)
   const stages = STAGES.map((s) => ({ id: s.id, label: s.label, status: t.stages[s.id]?.status ?? 'pending', model: t.stages[s.id]?.model ?? null }))
   return {
@@ -178,6 +198,8 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
     question: t.question ?? null,
     history: (t.history ?? []).slice(-15).reverse(),
     run: t.run ?? 0,
+    agent: agentLabel(t.launch),
+    link: actionCenterLink(base, t.projectId, 'ticket', t.identifier),
     updatedAt: t.updatedAt
   }
 }
@@ -186,7 +208,7 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
   const byId = Object.fromEntries(projects.map((p) => [p.id, p]))
   const rows = tickets
     .filter((t) => t.status !== 'closed')
-    .map((t) => toRow(t, byId, opts.compactWarnPct))
+    .map((t) => toRow(t, byId, opts.compactWarnPct, opts.actionCenterUrl))
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.id.localeCompare(b.id, 'en', { numeric: true }))
   const counts = { blocked: 0, ready: 0, running: 0, needs_input: 0, failed: 0, done: 0, closed: 0 } as Record<TicketStatus, number>
   for (const t of tickets) counts[t.status]++
@@ -197,7 +219,9 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     runs: p.run?.runs ?? 0,
     stage: p.run?.level ?? null,
     planned: p.phase === 'planned',
-    last: p.run?.log.at(-1)?.message ?? null
+    last: p.run?.log.at(-1)?.message ?? null,
+    link: actionCenterLink(opts.actionCenterUrl, p.id),
+    laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null
   }))
   return { tickets: rows, projects: projectRows, counts, ...opts }
 }
