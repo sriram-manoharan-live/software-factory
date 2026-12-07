@@ -59,6 +59,70 @@ each open feature PR into it. It records conflicts and each feature's diff and c
 `.sf/combo/<id>.json`, then starts `/sf-combo-test`. That agent runs the full suite, each feature's
 tests, and their interactions, then `sf combo-report` posts the result to every ticket involved.
 
+> 📐 **Architecture, tech stack and flow diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+
+## Skills
+
+`sf install` links these Claude Code skills into `~/.claude/skills`. Agents run them; each one calls
+deterministic `sf` commands for anything that changes Linear, GitHub, Orca or factory state.
+
+| Skill | Invoked by | When | What it does | `sf` commands it uses |
+|---|---|---|---|---|
+| `/sf-watch` | Orca automation (every 10 min; runs only when `sf watch --check` finds work) | A Linear project enters *started* | Bootstraps each new project: private GitHub repo, Orca project in the left pane, planning agent | `sf watch` |
+| `/sf-plan-project <projectId>` | Planner terminal opened by bootstrap (Opus) | Once per new project | Reads the project, splits it into small tickets with acceptance criteria and true dependencies, has the advisor review the plan, then creates the tickets in Linear | `sf plan validate`, `sf plan apply`, `sf graph` |
+| `/sf-stage <ID> <stage>` | The ticket's conductor, once per stage | Every stage of every ticket | Runs exactly one stage (see table below), reports it, ends its turn | `sf stage`, `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` |
+| `/sf-manual-qa <ID>` | `/sf-stage <ID> qa` | QA stage | Turns acceptance criteria and edge cases into test cases, actually runs each one (CLI, server, browser), posts PASS/FAIL with a table to the Linear ticket | `sf qa-report` |
+| `/sf-combo-test <manifest>` | `sf combo` (test agent in the combo workspace) | On demand, with several features in flight | Tests features together on latest main: full suite, each feature's tests, their interactions; posts a summary to every ticket | `sf combo-report` |
+
+Claude Code built-ins used by stages: `/simplify`, `/security-review`, `/code-review`, `/compact`,
+and the advisor (or an Opus subagent when no advisor tool is available).
+
+### What each stage does
+
+| # | Stage | Model (default) | Done when | Context before it |
+|---|---|---|---|---|
+| 1 | **Plan** | opus | `.sf/tickets/<ID>.md` written | fresh session |
+| 2 | **Implement** | sonnet (opus if estimate ≥ 5 or label `complex`) | acceptance criteria met with tests, suite green | |
+| 3 | **Commit & push** | haiku | branch pushed, draft PR opened (`--pr` recorded, attached to Linear) | |
+| 4 | **Advisor** | opus | advice applied or declined with reasons | `/compact` |
+| 5 | **Simplify** | sonnet | `/simplify` fixes applied, tests green | |
+| 6 | **Security review** | opus | `/security-review` findings fixed | |
+| 7 | **Code review** | opus | `/code-review` findings fixed | `/compact` |
+| 8 | **Adversarial review** | sonnet (fixer); reviewer is Codex or a non-author Claude | findings fixed or answered on the PR | |
+| 9 | **PR comments** | sonnet | Copilot reviewed; **every** thread fixed, replied to and resolved (gated) | |
+| 10 | **Sync main** | sonnet | `origin/main` merged, conflicts resolved, suite green | |
+| 11 | **Commit & push** | haiku | branch pushed | |
+| 12 | **Manual QA** | sonnet | `/sf-manual-qa` all cases pass, results on Linear | fresh session |
+| 13 | **Merge** | haiku | no open threads (gated), PR squash-merged, completion comment, Linear Done | |
+
+Models and context policy are set in `~/.software-factory/config.json` (`models`, `complexModel`,
+`context.*`).
+
+## Ticket actions
+
+Every action on a ticket, and where you can trigger it. "Auto" means the factory does it without
+being asked.
+
+| Action | CLI | Action Center | Orca plugin | Auto |
+|---|---|---|---|---|
+| Start a ticket (workspace + agent + conductor) | `sf start <ID>` | ▶ on the card / drawer | **Start ticket** | Supervisor, when a slot is free |
+| Start every ready ticket | `sf ready <project> --start` | **▶ Start ready** | | Supervisor (one per tick) |
+| Prompt the agent in its Orca terminal | `sf act <ID> "<prompt>"` | ⚡ on the card / **Send to agent** | **Send prompt** | |
+| Continue / re-run the current stage | `sf act <ID>` | ⚡ with empty prompt | **Continue stage** | Supervisor after a rate limit lifts |
+| Compact the agent's context | `sf act <ID> /compact` | **Compact** | **Compact** | Before Advisor, Code review, or over the token threshold |
+| Fresh context | | | | Before QA (relaunch without `--continue`) |
+| Switch model | `sf model <stage>` shows it | drawer lists per-stage models | stage list shows models | Every stage boundary (relaunch with `--model`) |
+| Report a stage done / failed | `sf stage <ID> <stage> done\|fail` | | | The agent, at the end of each stage |
+| Retry a failed stage | `sf act <ID>` | ⚡ | **Continue stage** | Supervisor, up to `maxRetries` |
+| Restart a dead agent or conductor | `sf start <ID> --force` | | | Supervisor |
+| Adversarial review | `sf adversary <ID>` | | | Adversarial review stage |
+| Copilot review / list / resolve PR comments | `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` | | | PR comments stage |
+| Post manual QA results to Linear | `sf qa-report <ID> <report.json>` | | | QA stage |
+| Combined test of several features | `sf combo <project> [IDs]`, `sf combo-report` | | | |
+| See status | `sf status [<ID>]`, `sf graph <project>` | dependency tree, drawer | panel, status bar | Sidebar name 🟡/🔴/✅ + board column |
+| Close a done ticket's workspace | `sf close <ID>` | ✕ on the card | **Close workspace** | |
+| Supervisor: start, status, max agents, auto-start | `sf supervisor start\|status\|set` | supervisor panel | | |
+
 ## Status colors
 
 | Status | Sidebar | Meaning |
