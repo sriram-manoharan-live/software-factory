@@ -238,6 +238,19 @@ or a short idle blip during a skill hand-off (`pipeline.questionGraceMs`).
 
 ---
 
+### Project run states
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle: planned
+  idle --> running: Start project
+  running --> paused: Pause / Replan
+  paused --> running: Resume
+  running --> running: stage N finished, stage N+1 started
+  running --> done: every ticket done
+  done --> running: Start project (next run)
+```
+
 ## 7. Supervisor
 
 ```mermaid
@@ -257,7 +270,7 @@ flowchart TB
   R --> H{"Paused?<br/>usage ≥ 85 / 90 % or cooldown"}
   H -- yes --> P["status.paused = true<br/>conductors hold new stages"]
   H -- no --> Q{"Free slot (maxAgents)<br/>and start gap elapsed?"}
-  Q -- yes --> S["Build ready queue from planned projects<br/>start one ticket"]
+  Q -- yes --> S["Running projects: current stage's ready tickets<br/>start one · advance stage · finish run"]
   P & S & Q --> W[("Write state/supervisor.json<br/>agents · queue · usage · events")]
   W --> AC["Action Center panel"]
 ```

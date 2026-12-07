@@ -26,6 +26,25 @@ Supervisor (sf supervise, its own Orca pane): agent cap, usage throttle, auto-st
 Combo testing (sf combo): several features merged onto main in one workspace, tested together
 ```
 
+## Project runs and decisions
+
+- **Start project** sets the project's run to *running*. The supervisor then starts the ready
+  tickets of the **current dependency stage**, under the agent cap. When every ticket in that
+  stage is done it moves to the next stage, and when all stages are done the run finishes
+  (*done*, logged). Projects that aren't running are never auto-started.
+- **Pause** stops new tickets, and running tickets stop at their next stage boundary. **Resume**
+  continues from the current stage.
+- **Replan** pauses the run and opens `/sf-plan-project <id> replan`. It can add tickets, make them
+  depend on existing ones, and cancel tickets that haven't started (`"cancel": [...]` in the plan).
+  Done and running work is never touched. The planner resumes the run when it's finished.
+- **Decisions:** when an agent needs you, the conductor captures what it's asking: the permission
+  prompt (command plus numbered options), a choice, or its question. The Action Center lists them
+  under *Decisions needed* and the plugin shows them on the ticket card. Option buttons press that
+  key in the agent's terminal; a typed answer is submitted as text.
+- **History:** every stage start, done or fail (with model and note), retry, needs-input and
+  answer is recorded per ticket run (`sf history <ID>`, drawer, plugin), along with a log per
+  project run.
+
 ## Supervisor
 
 `sf supervisor start` opens it in an Orca pane, and `sf supervisor status` shows its state. The
@@ -106,7 +125,14 @@ being asked.
 | Action | CLI | Action Center | Orca plugin | Auto |
 |---|---|---|---|---|
 | Start a ticket (workspace + agent + conductor) | `sf start <ID>` | ▶ on the card / drawer | **Start ticket** | Supervisor, when a slot is free |
-| Start every ready ticket | `sf ready <project> --start` | **▶ Start ready** | | Supervisor (one per tick) |
+| **Start a project run** (stage by stage, next stage when the current one finishes) | `sf project start <id>` | **▶ Start project** | **Start project** | |
+| Pause / resume a project run | `sf project pause\|resume <id>` | **⏸ Pause** / **▶ Resume** | **Pause** / **Resume** | |
+| Replan the remaining work | `sf project replan <id>` | **↻ Replan** | **Replan** | |
+| Project run state and log | `sf project run <id>` | run badge, current stage ▶, *Project runs* | project row | |
+| Answer an agent's question / permission prompt | `sf answer <ID> <option\|text>` | *Decisions needed* panel, drawer | decision panel | |
+| Ticket history (every stage run, retry, question, answer) | `sf history <ID>` | drawer → History | **History** | Recorded automatically |
+| Filter tickets by status | `sf status` | | click a status chip | |
+| Start every ready ticket | `sf ready <project> --start` | **▶ Start ready** | | Supervisor, for running projects |
 | Prompt the agent in its Orca terminal | `sf act <ID> "<prompt>"` | ⚡ on the card / **Send to agent** | **Send prompt** | |
 | Continue / re-run the current stage | `sf act <ID>` | ⚡ with empty prompt | **Continue stage** | Supervisor after a rate limit lifts |
 | Compact the agent's context | `sf act <ID> /compact` | **Compact** | **Compact** | Before Advisor, Code review, or over the token threshold |
