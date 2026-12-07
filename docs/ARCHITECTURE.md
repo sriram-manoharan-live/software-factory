@@ -45,7 +45,7 @@ flowchart LR
     SF["sf CLI<br/>deterministic verbs"]
     ST[("~/.software-factory/state<br/>JSON + locks")]
     AC["Action Center<br/>http://127.0.0.1:4777"]
-    SK["Claude skills<br/>sf-plan-project · sf-stage · sf-manual-qa<br/>sf-combo-test · sf-watch"]
+    SK["Claude skills<br/>sf-watch · sf-project-scope · sf-plan-project<br/>sf-stage · sf-manual-qa · sf-combo-test"]
   end
 
   AUTO -->|/sf-watch| SF
@@ -124,6 +124,7 @@ sequenceDiagram
   participant SF as sf CLI
   participant GH as GitHub
   participant O as Orca
+  participant SC as Scope agent (Opus, high effort)
   participant P as Planner agent (Opus)
 
   You->>L: Create project, set status to "In Progress"
@@ -131,8 +132,12 @@ sequenceDiagram
   A->>SF: /sf-watch → sf watch
   SF->>GH: scaffold, git init, gh repo create --private --push
   SF->>O: orca repo add (project appears in left pane)
-  SF->>O: terminal: claude --model opus "/sf-plan-project <id>"
-  P->>L: read project
+  SF->>L: summary ticket "<project>: project summary & test recordings"
+  SF->>O: terminal: claude --model opus --effort high "/sf-project-scope <id>"
+  SC->>SC: deep-research: prior art, options, constraints, references
+  SC->>L: scope (requirements R#, milestones, references) on the summary ticket
+  SC->>O: sf project plan → "/sf-plan-project <id>"
+  P->>L: read project + scope
   P->>P: draft tickets + dependencies, consult advisor
   P->>SF: sf plan validate / apply .sf/plan.json
   SF->>L: create issues (dependency order) + blocked-by relations
