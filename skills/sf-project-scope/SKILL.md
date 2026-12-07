@@ -55,7 +55,9 @@ Every non-obvious claim cites a reference `[n]`. No placeholder text.
 ```bash
 sf project scope-post <projectId> .sf/scope.md   # posts to the summary ticket, records it on the project
 git add .sf/scope.md && git commit -m "Project scope" && git push
-sf project plan <projectId>                       # opens the planner, which plans from this scope
 ```
 
-Then stop. Tell the user the summary ticket id and the number of requirements and milestones.
+Then hand over: if the project has no tickets yet (`sf graph <projectId>` shows none), run
+`sf project plan <projectId>` to open the planner, which plans from this scope. If it is already
+planned, do not start planning; say that `Replan` (or `sf project replan <projectId> --goal …`)
+will use the new scope. Then stop. Tell the user the summary ticket id and the number of requirements and milestones.
