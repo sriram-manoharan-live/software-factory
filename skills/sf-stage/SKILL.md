@@ -31,9 +31,10 @@ dependencies' merged code, and the repo. Write a short implementation plan to
 **implement** — Build the plan with tests for every acceptance criterion. Run the test suite
 until it passes. Keep the change scoped to the ticket.
 
-**commit_push** — Commit with a message `<TICKET>: <summary>`, push the branch, and open a
-draft PR: `gh pr create --draft --fill --body "Linear: <ticket url>"`. Report with
-`sf stage <TICKET> commit_push done --pr <pr-url>`.
+**commit_push** — Commit with a message `<TICKET>: <summary>` on the ticket's own branch (it was
+created off `main` and is named after the ticket — never commit to `main`), then run
+`sf pr open <TICKET>`. It pushes the branch, opens the PR to `main` (or updates it) and records it;
+the factory merges it into `main` automatically once the pipeline passes. Report done.
 
 **advisor** — Get an independent review of the approach from the strongest model: use the
 `advisor` tool / `/advisor` if available, otherwise a subagent with `model: "opus"` given the
@@ -68,9 +69,7 @@ sides' intent, re-run the full test suite.
 **qa** — Run `/sf-manual-qa <TICKET>`. It executes real test cases and posts results to the
 Linear ticket. Report done only when every case passes.
 
-**merge** — Confirm `sf pr-threads <TICKET>` shows none (the stage cannot pass otherwise). Mark the
-PR ready (`gh pr ready`), wait for checks if any
-(`gh pr checks --watch`), merge it (`gh pr merge --squash --delete-branch`), then post one
-completion comment on the ticket with the PR link and a 2-4 sentence summary
-(`orca linear comment add <TICKET> --body-file -`). Report done. The conductor moves the ticket
-to Done and turns its workspace green.
+**merge** — The factory merges the PR into `main` by itself (no agent turn). You are only asked to
+run this stage when that merge failed — usually conflicts with `main`. Then: `git fetch origin &&
+git merge origin/main`, resolve the conflicts keeping both sides' intent, run the full test suite,
+commit, `git push`, and report done. The factory merges again and moves the ticket to Done.

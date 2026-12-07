@@ -30,7 +30,11 @@ export interface FactoryConfig {
     apiKeyFile: string
     states: { inProgress: string; review: string; done: string }
   }
-  github: { owner: string; visibility: 'private' | 'public' }
+  /**
+   * baseBranch: every ticket branches off and merges into it. autoMerge: 'factory' merges the PR
+   * itself when the pipeline passes; 'github' also arms GitHub auto-merge (needs branch protection).
+   */
+  github: { owner: string; visibility: 'private' | 'public'; baseBranch: string; autoMerge: 'factory' | 'github' }
   orca: { bin: string; projectsRoot: string }
   agent: {
     command: string
@@ -105,7 +109,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       apiKeyFile: join(home, 'linear.key'),
       states: { inProgress: 'In Progress', review: 'In Review', done: 'Done' }
     },
-    github: { owner: '', visibility: 'private' },
+    github: { owner: '', visibility: 'private', baseBranch: 'main', autoMerge: 'factory' },
     orca: { bin: 'orca', projectsRoot: join(homedir(), 'orca', 'projects') },
     // auto: Claude's safety check approves routine actions and still asks before risky ones, so a red
     // ticket means a real decision. Use 'acceptEdits' to be asked about every shell command.

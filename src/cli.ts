@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
 import { agentLoop, type Interactive } from './agent.ts'
 import { comboSummary, launchComboAgent, manifestPath, postComboReport, prepareCombo, type ComboManifest, type ComboReport } from './combo.ts'
+import { mergePr, openPr } from './prflow.ts'
 import { copilotGate, resolveThread, runAdversary, ticketThreads } from './review.ts'
 import { setSettings, settings, startSupervisorPane, supervise, type SupervisorStatus } from './supervisor.ts'
 import { sleepMs } from './exec.ts'
@@ -78,6 +79,10 @@ Supervisor
   sf supervise                      Run the supervisor loop (in its Orca pane)
   sf supervisor start|status        Open it in Orca / show agents, limits, events
   sf supervisor set [--max-agents <n>] [--auto-start on|off]
+
+Pull requests
+  sf pr open <ID>                   Push the ticket's branch (off main) and open its PR to main
+  sf pr merge <ID>                  Merge it into main (the conductor does this when the pipeline passes)
 
 Reviews
   sf adversary <ID>                 Review by a different model (Codex or another Claude); posted on the PR
@@ -374,6 +379,21 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       const r = runAdversary(d, need(sub, 'ticket id'))
       print(`${r.adversary.agent === 'codex' ? 'Codex' : r.adversary.model}: ${r.verdict} — findings in ${r.file} (also on the PR)`)
       return 0
+    }
+
+    case 'pr': {
+      const id = need(rest[0], 'ticket id')
+      if (sub === 'open') {
+        const r = openPr(d, id)
+        print(json ? r : `${r.created ? 'opened' : 'updated'} ${r.url} (${r.branch} → ${d.cfg.github.baseBranch}); merges automatically ${r.autoMerge === 'github' ? 'via GitHub auto-merge' : 'by the factory'} when the pipeline passes`)
+        return 0
+      }
+      if (sub === 'merge') {
+        const r = mergePr(d, id, hooks.sleep ?? sleepMs)
+        print(`${r.already ? 'already merged' : 'merged'}: ${r.url}`)
+        return 0
+      }
+      throw new Error(`unknown: sf pr ${sub ?? ''}`)
     }
 
     case 'pr-copilot':

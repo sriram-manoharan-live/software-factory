@@ -306,7 +306,7 @@ export function makeDeps(opts: { world?: World; cfg?: Partial<FactoryConfig>; fe
     ...opts.cfg,
     linear: { ...base.linear, workspaceId: 'ws1', teamKey: 'SRI', apiKeyFile: join(home, 'linear.key'), ...opts.cfg?.linear },
     orca: { bin: 'orca', projectsRoot: join(home, 'projects') },
-    github: { owner: 'octo', visibility: 'private', ...opts.cfg?.github },
+    github: { ...base.github, owner: 'octo', visibility: 'private', ...opts.cfg?.github },
     pipeline: { ...base.pipeline, pollMs: 0, ...opts.cfg?.pipeline },
     // Never hold a real sleep assertion from tests unless a test asks for it.
     supervisor: { ...base.supervisor, keepAwake: false, ...opts.cfg?.supervisor },

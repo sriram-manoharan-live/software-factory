@@ -3,7 +3,8 @@
 import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
-import { startReady, syncSidebar, type Deps } from './factory.ts'
+import { reportStage, startReady, syncSidebar, type Deps } from './factory.ts'
+import { mergePr } from './prflow.ts'
 import { isPaused } from './supervisor.ts'
 import { projectPaused } from './projectrun.ts'
 import { parseQuestion, withHistory } from './question.ts'
@@ -17,6 +18,7 @@ export type Action =
   | { kind: 'relaunch'; model: string; resume: boolean; provider: ProviderId } // restart the agent (new provider/model, or fresh context)
   | { kind: 'start-stage'; stage: StageId; model: string; provider?: ProviderId }
   | { kind: 'prompt'; text: string } // submit the stage prompt
+  | { kind: 'merge' } // the factory merges the ticket's PR into main itself (no agent turn)
   | { kind: 'finish' }
   | { kind: 'status'; status: TicketStatus }
 
@@ -39,6 +41,8 @@ export interface Observation {
  * starts a fresh session with a hand-off prompt.
  */
 export function enterStage(rec: TicketRecord, stage: StageId, tokens: number | null, cfg: FactoryConfig, next: ProviderId | undefined = undefined, factoryRoot = ''): Action[] {
+  // Merging is done by the factory, not an agent: no relaunch, compaction or prompt.
+  if (stage === 'merge') return [{ kind: 'start-stage', stage, model: rec.launch?.model ?? '', provider: rec.launch?.provider ?? 'claude' }, { kind: 'merge' }]
   const current = rec.launch?.provider ?? 'claude'
   const provider = next ?? current
   const switching = provider !== current
@@ -212,6 +216,15 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
       }))
     } else if (a.kind === 'prompt') {
       submitPrompt(d, term, a.text, sleep)
+    } else if (a.kind === 'merge') {
+      // On failure (e.g. conflicts) the stage fails; the supervisor's retry asks the agent to merge
+      // main into the branch, and the merge runs again when the pipeline finishes.
+      try {
+        const m = mergePr(d, identifier, sleep)
+        rec = reportStage(d, identifier, 'merge', 'done', m.already ? `PR already merged: ${m.url}` : `merged into ${d.cfg.github.baseBranch}: ${m.url}`)
+      } catch (e) {
+        rec = reportStage(d, identifier, 'merge', 'fail', (e as Error).message)
+      }
     } else if (a.kind === 'status') {
       // Waiting on a person: capture what is being asked for the decision panel.
       const question = a.status === 'needs_input' ? parseQuestion(d.orca.screen(term), d.orca.lastMessage(rec.worktreeSelector as string), d.store.now()) : null
@@ -220,6 +233,15 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
         return a.status === 'needs_input' ? withHistory(base, { at: d.store.now(), stage: t.stage as StageId, event: 'needs-input', note: question?.prompt.split('\n')[0].slice(0, 200) }) : base
       })
     } else {
+      // The merge stage may have been finished by an agent fixing conflicts: make sure it merged.
+      if (d.cfg.pipeline.autoMerge && rec.prUrl) {
+        try {
+          mergePr(d, identifier, sleep)
+        } catch (e) {
+          rec = reportStage(d, identifier, 'merge', 'fail', (e as Error).message)
+          continue
+        }
+      }
       finished = true
       d.linear.setState(identifier, d.cfg.pipeline.autoMerge ? d.cfg.linear.states.done : d.cfg.linear.states.review)
       rec = d.store.updateTicket(identifier, (t) => ({ ...t, status: 'done' }))
@@ -289,5 +311,6 @@ export function describe(a: Action): string {
   if (a.kind === 'prompt') return `→ ${a.text}`
   if (a.kind === 'start-stage') return `▶ stage ${stageDef(a.stage).label} on ${a.provider && a.provider !== 'claude' ? `${a.provider} ` : ''}${a.model || 'default model'}`
   if (a.kind === 'status') return `status ${a.status}`
+  if (a.kind === 'merge') return '⇢ merge PR into main'
   return 'finish'
 }

@@ -64,8 +64,9 @@ export class Orca {
   }
 
   /** Create the ticket's workspace on its own branch. */
-  createWorktree(repoId: string, name: string, branch: string, linearIssue: string | null): OrcaWorktree {
+  createWorktree(repoId: string, name: string, branch: string, linearIssue: string | null, base?: string): OrcaWorktree {
     const args = ['worktree', 'create', '--repo', `id:${repoId}`, '--name', name, '--branch', branch, '--no-parent']
+    if (base) args.push('--base-branch', base)
     if (linearIssue) args.push('--linear-issue', linearIssue)
     return this.call<{ worktree: OrcaWorktree }>(args).worktree
   }

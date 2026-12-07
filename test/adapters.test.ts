@@ -254,7 +254,7 @@ test('github: slugs, scaffold, bootstrap is idempotent', () => {
   bootstrapRepo(d.cfg, d.run, { name: 'My App', slug: 'my-app', description: 'd' })
   assert.ok(!d.world.calls.some((c) => c.cmd === 'git' && c.args[0] === 'push'))
 
-  const noOwner = makeDeps({ cfg: { github: { owner: '', visibility: 'public' } } })
+  const noOwner = makeDeps({ cfg: { github: { owner: '', visibility: 'public', baseBranch: 'main', autoMerge: 'factory' } } })
   assert.equal(bootstrapRepo(noOwner.cfg, noOwner.run, { name: 'Z', slug: 'z', description: '' }).repo, 'octo/z')
   assert.ok(noOwner.world.calls.some((c) => c.args.includes('--public')))
 })

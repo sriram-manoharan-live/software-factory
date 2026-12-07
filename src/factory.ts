@@ -219,7 +219,7 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
   const wt =
     existing?.worktreePath && existing.worktreeSelector
       ? { path: existing.worktreePath }
-      : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), identifier)
+      : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), identifier, `origin/${d.cfg.github.baseBranch}`)
   const selector = pathSelector(wt.path)
   d.linear.setState(identifier, d.cfg.linear.states.inProgress)
   // The record (with what the agent pane should launch) must exist before either pane starts.
