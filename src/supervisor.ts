@@ -6,6 +6,7 @@
 import { pidAlive } from './conductor.ts'
 import type { StageId } from './config.ts'
 import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
+import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
 import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
@@ -334,16 +335,56 @@ function restartConductor(d: Deps, t: TicketRecord): void {
   d.store.updateTicket(t.identifier, (r) => ({ ...r, conductorBeat: d.store.now() }))
 }
 
+/** Starts a background process and returns a way to stop it. */
+export type Background = (cmd: string, args: string[]) => { stop: () => void }
+
+export const realBackground: Background = (cmd, args) => {
+  const child = spawn(cmd, args, { stdio: 'ignore' })
+  child.on('error', () => {}) // e.g. caffeinate missing on non-macOS hosts
+  return { stop: () => void child.kill() }
+}
+
+/**
+ * Keeps the machine from idle-sleeping while agents are active (a sleeping Mac freezes every
+ * agent mid-stage). Released as soon as nothing is active; never prevents lid-close sleep.
+ */
+export class KeepAwake {
+  private handle: { stop: () => void } | null = null
+  readonly start: Background
+  readonly pid: number
+  constructor(start: Background = realBackground, pid = process.pid) {
+    this.start = start
+    this.pid = pid
+  }
+  update(active: boolean): 'held' | 'released' | 'unchanged' {
+    if (active && !this.handle) {
+      this.handle = this.start('caffeinate', ['-i', '-w', String(this.pid)])
+      return 'held'
+    }
+    if (!active && this.handle) {
+      this.handle.stop()
+      this.handle = null
+      return 'released'
+    }
+    return 'unchanged'
+  }
+}
+
 export interface SuperviseOptions extends TickOptions {
   log: (line: string) => void
   sleep?: (ms: number) => void
   maxTicks?: number
+  keepAwake?: KeepAwake
 }
 
 export function supervise(d: Deps, opts: SuperviseOptions): void {
   const sleep = opts.sleep ?? sleepMs
+  const awake = d.cfg.supervisor.keepAwake ? (opts.keepAwake ?? new KeepAwake()) : null
   for (let i = 0; opts.maxTicks === undefined || i < opts.maxTicks; i++) {
     const r = superviseTick(d, opts)
+    const change = awake?.update(r.status.active > 0)
+    if (change === 'held') opts.log('keeping the Mac awake while agents work (caffeinate -i)')
+    if (change === 'released') opts.log('no agents active; idle sleep allowed again')
     for (const e of r.events) opts.log(`${e.kind.padEnd(19)} ${e.message}`)
     if (i === 0 || r.events.length) opts.log(`agents ${r.status.active}/${r.status.maxAgents} · queue ${r.status.queue.length}${r.status.paused ? ` · PAUSED: ${r.status.pauseReason}` : ''}`)
     sleep(d.cfg.supervisor.tickMs)

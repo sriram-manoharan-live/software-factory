@@ -72,6 +72,8 @@ export interface FactoryConfig {
     weeklyPausePct: number
     /** Pause after an agent hits a rate limit, when the reset time cannot be read. */
     rateLimitCooldownMs: number
+    /** Hold a macOS idle-sleep assertion (caffeinate -i) while agents are active. */
+    keepAwake: boolean
   }
   /**
    * Agent providers in failover order. Before each stage the first provider that is installed,
@@ -142,7 +144,8 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       minStartGapMs: 60_000,
       sessionPausePct: 85,
       weeklyPausePct: 90,
-      rateLimitCooldownMs: 15 * 60_000
+      rateLimitCooldownMs: 15 * 60_000,
+      keepAwake: true
     },
     providers: {
       order: ['claude', 'codex', 'cursor'],

@@ -324,3 +324,38 @@ test('sleep resilience: process timeouts, transient API errors continue, Codex r
   assert.ok(codexArgs.includes('approval_policy="never"'))
   assert.deepEqual([res.adversary.agent, res.adversary.model, res.verdict], ['claude', 'claude-fable-5-2', 'PASS'])
 })
+
+test('keep-awake: held only while agents are active, released after', async () => {
+  const { KeepAwake, realBackground, supervise } = await import('../src/supervisor.ts')
+  const started: string[] = []
+  let stopped = 0
+  const k = new KeepAwake((cmd, args) => (started.push([cmd, ...args].join(' ')), { stop: () => void stopped++ }), 4242)
+  assert.equal(k.update(false), 'unchanged')
+  assert.equal(k.update(true), 'held')
+  assert.deepEqual(started, ['caffeinate -i -w 4242'])
+  assert.equal(k.update(true), 'unchanged')
+  assert.equal(k.update(false), 'released')
+  assert.equal(stopped, 1)
+  assert.ok(new KeepAwake().pid > 0)
+
+  // the real starter runs and stops a process, and tolerates a missing command
+  const h = realBackground('node', ['-e', 'setTimeout(() => {}, 10000)'])
+  h.stop()
+  realBackground('/no/such/caffeinate', []).stop()
+
+  // wired into the supervisor loop: logs hold and release; off when disabled
+  const d = seeded()
+  const logs: string[] = []
+  const fake = new KeepAwake(() => ({ stop: () => {} }))
+  d.cfg.supervisor.keepAwake = true
+  startTicket(d, 'SRI-1')
+  supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, keepAwake: fake, now: () => 1, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  assert.ok(logs.includes('keeping the Mac awake while agents work (caffeinate -i)'))
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done' }))
+  supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, keepAwake: fake, now: () => 2, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  assert.ok(logs.includes('no agents active; idle sleep allowed again'))
+  d.cfg.supervisor.keepAwake = false
+  const n = logs.length
+  supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, now: () => 3, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  assert.ok(!logs.slice(n).some((l) => l.includes('awake')))
+})
