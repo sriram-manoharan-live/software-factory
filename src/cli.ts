@@ -55,7 +55,7 @@ Projects
   sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
   sf project link <local-id> <linearProjectId>   Move a factory-only project into Linear
   sf project start|pause|resume <id>  Run the project stage by stage (supervisor starts each stage's tickets)
-  sf project replan <id>            Pause and open the planner to revise the remaining work
+  sf project replan <id> [--goal <text>]  Pause and open the planner to revise the remaining work
   sf project run <id> [--json]      Run state and log
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
@@ -193,7 +193,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         return 0
       }
       if (sub === 'replan') {
-        const r = replanProject(d, need(rest[0], 'projectId'))
+        const r = replanProject(d, need(rest[0], 'projectId'), typeof flags.goal === 'string' ? flags.goal : undefined)
         print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
         return 0
       }

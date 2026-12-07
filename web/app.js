@@ -109,8 +109,14 @@ function renderProject() {
 const RUN_COLOR = { idle: 'var(--s-blocked)', running: 'var(--s-running)', paused: 'var(--s-needs_input)', done: 'var(--s-done)' }
 
 async function projectAction(id, verb) {
+  let body = {}
+  if (verb === 'replan') {
+    const goal = window.prompt('What should change? (leave empty and the planner will ask you)', '')
+    if (goal === null) return
+    body = { goal }
+  }
   try {
-    const r = await call('POST', `/api/projects/${encodeURIComponent(id)}/${verb}`, {})
+    const r = await call('POST', `/api/projects/${encodeURIComponent(id)}/${verb}`, body)
     toast(verb === 'replan' ? 'Planner opened in Orca; resume when the plan is updated' : `Project ${r.run?.state ?? verb}`)
   } catch (e) { toast(e.message) }
   refresh()

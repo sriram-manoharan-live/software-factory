@@ -59,13 +59,15 @@ sf graph <projectId>
 Commit `.sf/plan.json` to main and push. Finish by showing the user the stage-by-stage graph
 and telling them to start tickets from the Action Center (`sf serve`) or `sf ready <id> --start`.
 
-## Replan mode (`/sf-plan-project <projectId> replan`)
+## Replan mode (`/sf-plan-project <projectId> replan [goal…]`)
+
+Words after `replan` are the goal (what should change); use them instead of asking.
 
 The project run is paused while you work; running tickets finish their current stage and wait.
 
 1. Read the current state: `sf graph <projectId>` (stages, status per ticket), `sf project run <projectId>`,
    and for tickets that matter `sf history <ID>` and `orca linear issue <ID> --comments --json`.
-2. Ask the user what should change if they did not say (scope added or dropped, priorities, a
+2. If no goal was given, ask the user what should change (scope added or dropped, priorities, a
    failing approach). Recommend an answer for each question.
 3. Never touch tickets that are done or running. You may:
    - add tickets (new, unique `key`s — never reuse a key from an earlier plan),
@@ -73,4 +75,6 @@ The project run is paused while you work; running tickets finish their current s
    - cancel tickets that have not started (`"cancel": ["SRI-14"]`).
 4. Write `.sf/replan-<n>.json` (same schema as a plan, plus optional `cancel`), then run
    `sf plan validate` and `sf plan apply` on it, and show `sf graph <projectId>`.
-5. Resume the run: `sf project resume <projectId>`. The supervisor picks up from the current stage.
+5. Continue the run: `sf project resume <projectId>` if it is paused, otherwise
+   `sf project start <projectId>` (a finished or idle project starts a new run). The supervisor
+   picks up from the current stage.

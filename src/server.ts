@@ -78,7 +78,7 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
   }
   if (method === 'POST' && res === 'projects' && id && ['start', 'pause', 'resume', 'replan'].includes(verb)) {
     cache.clear()
-    if (verb === 'replan') return { status: 200, body: replanProject(d, id) }
+    if (verb === 'replan') return { status: 200, body: replanProject(d, id, typeof body.goal === 'string' ? body.goal : undefined) }
     return { status: 200, body: verb === 'start' ? startProject(d, id) : verb === 'pause' ? pauseProject(d, id) : resumeProject(d, id) }
   }
   if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {

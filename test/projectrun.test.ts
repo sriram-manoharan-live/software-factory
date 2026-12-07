@@ -102,6 +102,10 @@ test('project runs: start, pause, resume, replan, stage advance, finish', () => 
   assert.equal(r.project.run!.state, 'paused')
   assert.deepEqual(r.project.run!.log.slice(-2).map((e) => e.kind), ['paused', 'replan'])
   assert.match(d.world.terminals[r.terminal].command, /--model claude-opus-5-5 .*'\/sf-plan-project p1 replan'/)
+  // a goal goes to the planner (one line) and into the run log
+  const rg = replanProject(d, 'p1', 'Add a --version flag\n and   docs ')
+  assert.match(d.world.terminals[rg.terminal].command, /'\/sf-plan-project p1 replan Add a --version flag and docs'$/)
+  assert.equal(rg.project.run!.log.at(-1)!.message, 'planner opened: Add a --version flag and docs')
   // replanning an idle project does not pause it
   d.store.putProject({ id: 'p9', name: 'Idle', slug: 'i', localPath: '/x', phase: 'planned', createdAt: 1 })
   assert.equal(replanProject(d, 'p9').project.run!.state, 'idle')
@@ -246,6 +250,8 @@ test('cli + api: project run verbs, answer, history', async () => {
   assert.equal(last(), 'Demo: idle · run 0')
   await run('project', 'replan', 'p1')
   assert.match(last(), /^Demo: planner opened in Orca terminal term_\d+; resume with sf project resume p1$/)
+  await run('project', 'replan', 'p1', '--goal', 'add caching')
+  assert.equal(d.store.getProject('p1')!.run!.log.at(-1)!.message, 'planner opened: add caching')
 
   const rec = startTicket(d, 'SRI-1')
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'needs_input', question: { kind: 'permission', prompt: 'npm test\nmore', options: [{ key: '1', label: 'Yes' }], at: 0 } }))
@@ -278,6 +284,8 @@ test('cli + api: project run verbs, answer, history', async () => {
   assert.equal((api(d, c, 'POST', '/api/projects/p1/pause', {}).body as { run: { state: string } }).run.state, 'paused')
   assert.equal((api(d, c, 'POST', '/api/projects/p1/resume', {}).body as { run: { state: string } }).run.state, 'running')
   assert.match((api(d, c, 'POST', '/api/projects/p1/replan', {}).body as { terminal: string }).terminal, /^term_/)
+  api(d, c, 'POST', '/api/projects/p1/replan', { goal: 'split the API ticket' })
+  assert.equal(d.store.getProject('p1')!.run!.log.at(-1)!.message, 'planner opened: split the API ticket')
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'needs_input', question: null }))
   assert.equal((api(d, c, 'POST', '/api/tickets/SRI-1/answer', { answer: 'go on' }).body as { status: string }).status, 'running')
   assert.throws(() => api(d, c, 'POST', '/api/tickets/SRI-1/answer', {}), /empty answer/)

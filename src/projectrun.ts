@@ -42,13 +42,17 @@ export function resumeProject(d: Deps, id: string): ProjectRecord {
   return update(d, id, (r) => ({ ...r, state: 'running' }), { kind: 'resumed', message: 'resumed' })
 }
 
-/** Pause (if running) and open the planner in replan mode in the project's repo. */
-export function replanProject(d: Deps, id: string): { project: ProjectRecord; terminal: string } {
+/**
+ * Pause (if running) and open the planner in replan mode in the project's repo. `goal` says what
+ * should change (one line); without it the planner asks.
+ */
+export function replanProject(d: Deps, id: string, goal?: string): { project: ProjectRecord; terminal: string } {
   const p = must(d, id)
   if (!p.localPath) throw new Error(`${p.name} has no local repo`)
+  const g = (goal ?? '').replace(/\s+/g, ' ').trim().slice(0, 500)
   if (runOf(p).state === 'running') pauseProject(d, id, 'paused for replanning')
-  const project = update(d, id, (r) => r, { kind: 'replan', message: 'planner opened to revise the remaining work' })
-  const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${id} replan`)}`
+  const project = update(d, id, (r) => r, { kind: 'replan', message: g ? `planner opened: ${g}` : 'planner opened to revise the remaining work' })
+  const cmd = `${d.cfg.agent.command} --model ${d.cfg.models.plan} --permission-mode ${d.cfg.agent.permissionMode} ${shq(`/sf-plan-project ${id} replan${g ? ` ${g}` : ''}`)}`
   return { project, terminal: d.orca.createTerminal(pathSelector(p.localPath), `Replan: ${p.name}`, cmd, true) }
 }
 
