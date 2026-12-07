@@ -667,3 +667,21 @@ test('single conductor per ticket; legacy tickets; small fallbacks', () => {
   route(d, (c) => (c.cmd === 'gh' && c.args[1] === 'view' ? ok(JSON.stringify({ headRefName: 'x', state: 'MERGED' })) : null))
   assert.equal(prepareCombo(d, 'p1', ['SRI-77'], 'g').features[0].title, 'SRI-77')
 })
+
+test('rate-limit reset is anchored to when the limit was hit, not to now', () => {
+  const d = seeded()
+  const hitAt = new Date(2026, 11, 6, 20, 1).getTime()
+  const reset = new Date(2026, 11, 6, 22, 10).getTime()
+  const hit = { at: hitAt, text: "You've hit your 5-hour limit · resets 10:10pm (America/New_York)" }
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', conductorBeat: reset + 60_000 }))
+  d.world.terminals[rec.conductorTerminal!].screen = 'running'
+  let r = superviseTick(d, { now: () => hitAt + 60_000, readRateLimit: () => hit })
+  assert.equal(r.status.pauseUntil, reset)
+  r = superviseTick(d, { now: () => reset + 60_000, readRateLimit: () => hit })
+  assert.ok(r.events.some((e) => e.kind === 'resumed'), 'resumes after the reset instead of waiting for tomorrow')
+  assert.equal(r.status.paused, false)
+  // a hit without a timestamp falls back to the current time
+  r = superviseTick(d, { now: () => hitAt, readRateLimit: () => ({ ...hit, at: 0 }) })
+  assert.equal(r.status.pauseUntil, reset)
+})

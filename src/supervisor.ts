@@ -212,7 +212,9 @@ function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | n
   // 3. Rate limit: pause everything until it resets, then nudge the agent to carry on.
   const hit = t.worktreePath ? readRateLimit(t.worktreePath) : null
   if (hit) {
-    const until = resetTimeFrom(hit.text, now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
+    // The reset time is relative to when the limit was hit: once it has passed, the same message
+    // must not be read as "tomorrow at that time".
+    const until = resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
     if (until > now) {
       if (cooldownUntil === null || until > cooldownUntil) ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
       return Math.max(cooldownUntil ?? 0, until)
