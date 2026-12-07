@@ -119,7 +119,7 @@ export function allowedMutation(req: Pick<IncomingMessage, 'headers'>): boolean 
   return ct.startsWith('application/json') && (!origin || origin === `http://${host}`)
 }
 
-export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCache(4000)): Server {
+export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCache(15_000)): Server {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     try {

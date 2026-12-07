@@ -73,13 +73,17 @@ async function openProject(id, route = {}) {
 }
 
 async function refresh() {
-  if (!state.current) return
+  // A project view can take seconds to build (Linear calls); never stack refreshes on top of one.
+  if (!state.current || state.loading) return
+  state.loading = true
   try {
     ;[state.view, state.sup] = await Promise.all([call('GET', `/api/projects/${encodeURIComponent(state.current)}`), call('GET', '/api/supervisor').catch(() => null)])
     renderProject()
     if (state.selected) renderDrawer(state.selected)
   } catch (e) {
     $('#main').replaceChildren(el('section', { class: 'empty' }, `Could not load project: ${e.message}`))
+  } finally {
+    state.loading = false
   }
 }
 
