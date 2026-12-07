@@ -132,9 +132,17 @@ export function resolveThread(run: Runner, threadId: string, reply?: string): vo
   must(run, 'gh', ['api', 'graphql', '-f', 'query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}', '-F', `id=${threadId}`])
 }
 
-/** Ask Copilot to review the PR. Returns false (without throwing) when the repo cannot use it. */
+/**
+ * Ask Copilot to review the PR. Returns false (without throwing) when the repo cannot use it:
+ * the request fails, or GitHub accepts it but records no Copilot review request (Copilot code
+ * review not enabled for the account or repository).
+ */
 export function requestCopilot(run: Runner, pr: PrRef): boolean {
-  return run('gh', ['pr', 'edit', String(pr.number), '-R', pr.repo, '--add-reviewer', '@copilot']).code === 0
+  if (run('gh', ['pr', 'edit', String(pr.number), '-R', pr.repo, '--add-reviewer', '@copilot']).code !== 0) return false
+  const r = run('gh', ['pr', 'view', String(pr.number), '-R', pr.repo, '--json', 'reviewRequests'])
+  if (r.code !== 0) return false
+  const requests = (JSON.parse(r.stdout) as { reviewRequests?: { login?: string; name?: string }[] }).reviewRequests ?? []
+  return requests.some((x) => /copilot/i.test(x.login ?? x.name ?? ''))
 }
 
 /** Whether Copilot has submitted a review on the PR. */

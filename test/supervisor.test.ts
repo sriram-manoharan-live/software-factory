@@ -420,14 +420,31 @@ test('review: threads, resolve, copilot gate', () => {
   // copilot
   let reviews: unknown[] = []
   let requestable = true
+  let recorded: unknown = [{ login: 'Copilot' }]
+  let viewFails = false
   route(d, (c) => {
     if (c.cmd !== 'gh') return null
     if (c.args[1] === 'edit') return requestable ? ok() : fail('not available')
+    if (c.args[1] === 'view' && c.args.includes('reviewRequests')) return viewFails ? fail() : ok(JSON.stringify(recorded === undefined ? {} : { reviewRequests: recorded }))
     if (c.args[1] === 'view') return ok(JSON.stringify({ reviews }))
     return null
   })
   assert.equal(requestCopilot(d.run, pr), true)
-  assert.ok(d.world.calls.at(-1)!.args.includes('@copilot'))
+  assert.ok(d.world.calls.at(-2)!.args.includes('@copilot'))
+  // accepted but never recorded (Copilot review not enabled): unavailable at once, no 10-minute wait
+  recorded = [{ login: 'octocat' }, { name: 'team' }, {}]
+  assert.equal(requestCopilot(d.run, pr), false)
+  let waited = 0
+  assert.equal(copilotGate(d, 'SRI-1', () => waited++), 'unavailable')
+  assert.equal(waited, 0)
+  recorded = undefined
+  assert.equal(requestCopilot(d.run, pr), false)
+  recorded = [{ name: 'Copilot' }]
+  assert.equal(requestCopilot(d.run, pr), true)
+  viewFails = true
+  assert.equal(requestCopilot(d.run, pr), false)
+  viewFails = false
+  recorded = [{ login: 'Copilot' }]
   assert.equal(copilotReviewed(d.run, pr), false)
   reviews = [{ author: null }, { author: { login: 'Copilot' } }]
   assert.equal(copilotReviewed(d.run, pr), true)
