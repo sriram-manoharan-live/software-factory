@@ -133,7 +133,13 @@ function TicketCard({ t }: { t: TicketRow }) {
           <Text size="xs" tone="accent">{t.agent ? `Agent: ${t.agent}` : 'No agent yet'}</Text>
           <Link onPress={() => shell.openExternal(t.link)}>Open in Action Center</Link>
         </Row>
-        <Progress label={`Pipeline ${t.done}/${t.total}`} value={Math.round((t.done / t.total) * 100)} />
+        {t.piped ? (
+          <Progress label={`Pipeline ${t.done}/${t.total}`} value={Math.round((t.done / t.total) * 100)} />
+        ) : (
+          <Text muted size="xs">
+            {t.status === 'done' ? 'Completed outside the pipeline (no stages ran for this ticket).' : 'The pipeline has not started for this ticket.'}
+          </Text>
+        )}
         {t.status === 'needs_input' ? (
           t.question ? (
             <DecisionPanel t={t} />
@@ -280,7 +286,7 @@ export default function Panel() {
           {list.map((t) => (
             <ListItem
               title={`${t.icon} ${t.id} ${t.title}`}
-              description={`${t.label}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''} · ${t.done}/${t.total}${t.agent && (t.status === 'running' || t.status === 'needs_input') ? ` · ${t.agent}` : ''}${t.question ? ' · decision needed' : ''}${t.compactDue ? ' · compact soon' : ''}`}
+              description={`${t.label}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''} · ${t.progress}${t.agent && (t.status === 'running' || t.status === 'needs_input') ? ` · ${t.agent}` : ''}${t.question ? ' · decision needed' : ''}${t.compactDue ? ' · compact soon' : ''}`}
               current={t.id === current?.id}
               onPress={() => set(selected, t.id === sel ? null : t.id)}
             />

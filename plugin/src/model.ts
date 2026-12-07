@@ -127,6 +127,10 @@ export interface TicketRow {
   stageLabel: string | null
   done: number
   total: number
+  /** False for tickets finished outside the pipeline (no stage ever ran): no x/13 count. */
+  piped: boolean
+  /** "3/13", or a word when the pipeline never ran for this ticket. */
+  progress: string
   stages: StageRow[]
   contextPct: number | null
   compactDue: boolean
@@ -190,6 +194,12 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
     stageLabel: stageLabel(t.stage),
     done: stages.filter((s) => s.status === 'done').length,
     total: STAGES.length,
+    piped: stages.some((s) => s.status !== 'pending'),
+    progress: stages.some((s) => s.status !== 'pending')
+      ? `${stages.filter((s) => s.status === 'done').length}/${STAGES.length}`
+      : t.status === 'done' || t.status === 'closed'
+        ? 'done outside the pipeline'
+        : 'not started',
     stages,
     contextPct: pct,
     compactDue: pct !== null && pct >= warnPct && (t.status === 'running' || t.status === 'needs_input'),

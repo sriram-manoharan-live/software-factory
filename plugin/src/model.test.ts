@@ -101,3 +101,12 @@ test('agent labels and Action Center deep links', () => {
   assert.equal(snapshot.projects[2].laneLink, null)
   assert.equal(toRow(tickets[0], {}, 60).link, '/#p1/ticket/SRI-1')
 })
+
+test('progress: x/13 only for tickets that went through the pipeline', () => {
+  const byId = Object.fromEntries(snapshot.tickets.map((t) => [t.id, t]))
+  assert.deepEqual([byId['SRI-2'].piped, byId['SRI-2'].progress], [true, '1/13'])
+  assert.deepEqual([byId['SRI-4'].piped, byId['SRI-4'].progress], [false, 'not started'])
+  const outside = toRow({ ...tickets[3], status: 'done' }, {}, 60)
+  assert.deepEqual([outside.piped, outside.progress], [false, 'done outside the pipeline'])
+  assert.equal(toRow({ ...tickets[3], status: 'closed' }, {}, 60).progress, 'done outside the pipeline')
+})

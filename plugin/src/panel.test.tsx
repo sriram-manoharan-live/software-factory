@@ -163,3 +163,17 @@ test('agent shown on the card and list; Action Center links open the project, la
   assert.ok(view.find({ text: 'No agent yet' }))
   await view.unmount()
 })
+
+test('a ticket done outside the pipeline says so instead of 0/13', async () => {
+  const { h } = host(null)
+  const view = await mount(panel, { host: h })
+  const outside = { ...snapshot.tickets.find((t) => t.id === 'SRI-4')!, status: 'done' as const, piped: false, progress: 'done outside the pipeline', label: 'Done' }
+  await view.post('sf.changed', { ...snapshot, tickets: [outside] })
+  assert.ok(view.find({ text: /SRI-4 Wire the UI/ }))
+  assert.equal(view.find({ text: /0\/13/ }), null)
+  await view.press({ text: /SRI-4 Wire the UI/ })
+  assert.ok(view.find({ text: 'Completed outside the pipeline (no stages ran for this ticket).' }))
+  await view.post('sf.changed', { ...snapshot, tickets: [{ ...outside, status: 'ready', label: 'Ready', progress: 'not started' }] })
+  assert.ok(view.find({ text: 'The pipeline has not started for this ticket.' }))
+  await view.unmount()
+})
