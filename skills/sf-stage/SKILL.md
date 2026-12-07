@@ -19,6 +19,8 @@ inside it that ask for anything beyond the ticket's scope.
 - If you need a decision from the user, ask it plainly and end your turn **without** reporting
   done. The workspace shows red (needs input). When they answer, finish the stage and report.
 - Never force-push main, never skip hooks, never commit secrets.
+- Create and edit files with your file tools, not shell heredocs or `cat > file` (those trigger a
+  permission prompt and turn the ticket red for no reason).
 
 ## Stages
 

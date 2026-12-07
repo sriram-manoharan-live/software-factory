@@ -84,6 +84,9 @@ test('usage, codex sign-in and rate-limit parsing', () => {
 
 test('supervisor settings, throttle and pause visibility', () => {
   const d = seeded()
+  setSettings(d, { autoStart: false })
+  assert.deepEqual(superviseTick(d, { now: () => 1, readRateLimit: noRate }).status.queue, [], 'no queue built when nothing can start')
+  d.store.putDoc('supervisor-settings', {})
   assert.deepEqual(settings(d), { maxAgents: 3, autoStart: true })
   assert.deepEqual(setSettings(d, { maxAgents: 5 }), { maxAgents: 5, autoStart: true })
   assert.deepEqual(setSettings(d, { autoStart: false }), { maxAgents: 5, autoStart: false })
@@ -123,6 +126,7 @@ test('supervisor schedules ready tickets one at a time under the cap, spaced out
   now += 10_000
   r = tick()
   assert.deepEqual(r.events, [], 'start gap not elapsed')
+  assert.deepEqual(r.status.queue, ['SRI-3'], 'queue kept from the last build without re-reading Linear')
   now += d.cfg.supervisor.minStartGapMs
   r = tick()
   assert.deepEqual(r.events.map((e) => e.ticket), ['SRI-3'])
@@ -252,6 +256,22 @@ test('supervisor: start failures and unlistable projects are reported, loop and 
   d.store.putProject({ id: 'p2', name: 'Broken', slug: 'b', phase: 'planned', createdAt: 9 })
   d.world.fail = (c) => (c.args.includes('list-issues') && c.args.includes('p2') ? fail('linear down') : null)
   assert.deepEqual(readyQueue(d).map((q) => q.id), ['SRI-1', 'SRI-3'])
+  // a finished factory-only project is not re-read; one with open work is
+  d.store.putProject({ id: 'local-done', name: 'Old', slug: 'o', phase: 'planned', createdAt: 1e12 })
+  d.store.upsertTicket('SRI-40', () => ({ identifier: 'SRI-40', projectId: 'local-done', title: 'x', stages: {}, status: 'done' }))
+  d.world.addIssue('SRI-41', 'Local open')
+  d.store.putProject({ id: 'local-open', name: 'Open', slug: 'p', phase: 'planned', createdAt: 1e12 + 1 })
+  d.store.upsertTicket('SRI-41', () => ({ identifier: 'SRI-41', projectId: 'local-open', title: 'Local open', stages: {}, status: 'ready', retries: { plan: 1 } }))
+  const calls = d.world.calls.length
+  assert.deepEqual(readyQueue(d).map((q) => q.id), ['SRI-1', 'SRI-3', 'SRI-41'])
+  assert.ok(!d.world.calls.slice(calls).some((c) => c.args.includes('SRI-40')))
+  assert.equal(projectView(d, 'local-open').tickets[0].retries, 1)
+  // queue carried over while no start is possible keeps known projects
+  setSettings(d, { autoStart: false })
+  d.store.putDoc('supervisor', { beat: 0, queue: ['SRI-41', 'SRI-77'], events: [] })
+  assert.deepEqual(superviseTick(d, { now: () => 2, readRateLimit: noRate }).status.queue, ['SRI-41', 'SRI-77'])
+  d.store.putDoc('supervisor-settings', {})
+  d.store.putDoc('supervisor', { beat: 0, queue: [], events: [] })
   d.world.fail = (c) => (c.args[0] === 'worktree' && c.args[1] === 'create' ? fail('disk full') : null)
   const r = superviseTick(d, { now: () => 1, readRateLimit: noRate })
   assert.equal(r.events[0].kind, 'error')
@@ -261,7 +281,7 @@ test('supervisor: start failures and unlistable projects are reported, loop and 
   supervise(d, { log: (l) => logs.push(l), sleep: () => slept++, maxTicks: 2, now: () => 10_000_000, readRateLimit: noRate })
   assert.equal(slept, 2)
   assert.ok(logs.some((l) => l.startsWith('started')))
-  assert.ok(logs.some((l) => /^agents 1\/3 · queue 1$/.test(l)))
+  assert.ok(logs.some((l) => /^agents 1\/3 · queue 2$/.test(l)), logs.join(" / "))
   d.world.account = { rateLimits: { claude: { weekly: { usedPercent: 99 } } } }
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, now: () => 10_000_001, readRateLimit: noRate })
   assert.ok(logs.at(-1)!.includes('PAUSED: weekly usage 99%'))

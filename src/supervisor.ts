@@ -122,12 +122,14 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
   if (hold && !prev?.paused) ev({ kind: 'paused', message: hold.reason })
   if (!hold && prev?.paused) ev({ kind: 'unpaused', message: 'usage back under limits' })
 
-  // Fill free slots, one start per tick and spaced out, so agents do not burst the API.
-  const queue = readyQueue(d)
+  // Fill free slots, one start per tick and spaced out, so agents do not burst the API. Building
+  // the queue reads Linear, so it is only rebuilt when a start is actually possible.
   let lastStartAt = prev?.lastStartAt ?? null
   const active = activeTickets(d).length
   const spaced = lastStartAt === null || now - lastStartAt >= d.cfg.supervisor.minStartGapMs
-  if (conf.autoStart && !hold && active < conf.maxAgents && queue.length && spaced) {
+  const canStart = conf.autoStart && !hold && active < conf.maxAgents && spaced
+  const queue = canStart ? readyQueue(d) : (prev?.queue ?? []).map((id) => ({ id, project: d.store.getTicket(id)?.projectId ?? '' }))
+  if (canStart && queue.length) {
     const next = queue.shift() as { id: string; project: string }
     try {
       startTicket(d, next.id)
@@ -175,7 +177,8 @@ function agentRow(t: TicketRecord): AgentRow {
 /** Ready tickets across planned projects, oldest project first. */
 export function readyQueue(d: Deps): { id: string; project: string }[] {
   const out: { id: string; project: string }[] = []
-  for (const p of d.store.listProjects().filter((x) => x.phase === 'planned')) {
+  const finishedLocal = (id: string) => id.startsWith('local-') && d.store.listTickets(id).every((t) => t.status === 'done' || t.status === 'closed')
+  for (const p of d.store.listProjects().filter((x) => x.phase === 'planned' && !finishedLocal(x.id))) {
     try {
       for (const id of projectView(d, p.id).ready) out.push({ id, project: p.id })
     } catch {
