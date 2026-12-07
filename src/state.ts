@@ -100,6 +100,8 @@ export interface TicketRecord {
   run?: number
   /** Last time the conductor ticked (the supervisor restarts stale conductors). */
   conductorBeat?: number
+  /** Reset time of the rate limit this ticket was last reported for (event de-duplication). */
+  rateLimitedUntil?: number | null
   /** Process id of the conductor driving this ticket (only one may run). */
   conductorPid?: number
   /** Automatic retries used per stage. */

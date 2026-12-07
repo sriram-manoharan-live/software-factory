@@ -3,6 +3,7 @@
 // tickets as slots free up, and repairs what it can: dead agents, stale conductors, failed
 // stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
 // <state>/supervisor.json for the Action Center and plugin.
+import { pidAlive } from './conductor.ts'
 import { rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
@@ -95,6 +96,8 @@ export const CONDUCTOR_ENDED = /(conductor for \S+ exited|^sf: |[%$#]\s*$)/
 export interface TickOptions {
   now?: () => number
   readRateLimit?: (cwd: string) => RateLimitHit | null
+  /** Whether a process id is alive (a conductor process still running is not restarted). */
+  pidAlive?: (pid: number) => boolean
 }
 
 export interface TickReport {
@@ -109,12 +112,14 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
   const conf = settings(d)
   const events: SupervisorEvent[] = []
   const ev = (e: Omit<SupervisorEvent, 'at'>) => events.push({ at: now, ...e })
-  let cooldownUntil = prev?.pauseReason?.startsWith('rate limit') ? prev.pauseUntil : null
+  // Recomputed every tick from live rate-limit hits (a hit stays the agent's latest turn until it
+  // resumes), so a stale or miscomputed cooldown can never outlive its cause.
+  let cooldownUntil: number | null = null
   const usage = d.orca.usage()
 
   for (const t of activeTickets(d)) {
     try {
-      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, ev)
+      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev)
     } catch (e) {
       ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
     }
@@ -193,7 +198,7 @@ export function readyQueue(d: Deps): { id: string; project: string }[] {
 }
 
 /** Fix one active ticket. Returns the (possibly extended) rate-limit cooldown. */
-function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | null, readRateLimit: (cwd: string) => RateLimitHit | null, ev: (e: Omit<SupervisorEvent, 'at'>) => void): number | null {
+function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | null, readRateLimit: (cwd: string) => RateLimitHit | null, alive: (pid: number) => boolean, ev: (e: Omit<SupervisorEvent, 'at'>) => void): number | null {
   const id = t.identifier
   const base = { ticket: id, project: t.projectId }
   // 1. Agent pane gone: start again (continues the conversation, keeps the stage).
@@ -204,7 +209,10 @@ function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | n
   }
   // 2. Conductor stalled or ended: run it again.
   const stale = now - (t.conductorBeat ?? now) > d.cfg.supervisor.conductorStaleMs
-  const ended = !t.conductorTerminal || !d.orca.terminalAlive(t.conductorTerminal) || CONDUCTOR_ENDED.test(lastLine(d.orca.screen(t.conductorTerminal)))
+  // A conductor whose process is alive is running, whatever its pane shows (never type a second
+  // command into a pane that already runs one).
+  const running = t.conductorPid !== undefined && alive(t.conductorPid)
+  const ended = !running && (!t.conductorTerminal || !d.orca.terminalAlive(t.conductorTerminal) || CONDUCTOR_ENDED.test(lastLine(d.orca.screen(t.conductorTerminal))))
   if (stale || ended) {
     restartConductor(d, t)
     ev({ kind: 'restarted-conductor', ...base, message: `${id}: conductor ${stale ? 'stalled' : 'had exited'}; restarted` })
@@ -216,7 +224,10 @@ function repair(d: Deps, t: TicketRecord, now: number, cooldownUntil: number | n
     // must not be read as "tomorrow at that time".
     const until = resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
     if (until > now) {
-      if (cooldownUntil === null || until > cooldownUntil) ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
+      if (t.rateLimitedUntil !== until) {
+        d.store.updateTicket(id, (r) => ({ ...r, rateLimitedUntil: until }))
+        ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
+      }
       return Math.max(cooldownUntil ?? 0, until)
     }
     if (t.stage) {

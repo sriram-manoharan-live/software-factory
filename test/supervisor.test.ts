@@ -685,3 +685,23 @@ test('rate-limit reset is anchored to when the limit was hit, not to now', () =>
   r = superviseTick(d, { now: () => hitAt, readRateLimit: () => ({ ...hit, at: 0 }) })
   assert.equal(r.status.pauseUntil, reset)
 })
+
+test('a conductor whose process is alive is not restarted; stale cooldowns are not carried over', () => {
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  d.world.terminals[rec.conductorTerminal!].screen = 'user@mac sri-1 %'
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, conductorBeat: 1000, conductorPid: 4242 }))
+  let r = superviseTick(d, { now: () => 2000, readRateLimit: () => null, pidAlive: () => true })
+  assert.ok(!r.events.some((e) => e.kind === 'restarted-conductor'))
+  r = superviseTick(d, { now: () => 2000, readRateLimit: () => null, pidAlive: () => false })
+  assert.ok(r.events.some((e) => e.kind === 'restarted-conductor'))
+  // stalled for too long: restarted even if a pid is recorded
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, conductorBeat: 0, conductorPid: 4242 }))
+  r = superviseTick(d, { now: () => d.cfg.supervisor.conductorStaleMs + 10, readRateLimit: () => null, pidAlive: () => true })
+  assert.match(r.events.find((e) => e.kind === 'restarted-conductor')!.message, /stalled/)
+  // a cooldown persisted by an earlier tick (e.g. a miscomputed one) is dropped once no agent is limited
+  d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor')!, paused: true, pauseReason: 'rate limit hit; cooling down', pauseUntil: 9e15 })
+  r = superviseTick(d, { now: () => 5000, readRateLimit: () => null, pidAlive: () => true })
+  assert.equal(r.status.paused, false)
+  assert.ok(r.events.some((e) => e.kind === 'unpaused'))
+})
