@@ -271,6 +271,8 @@ test('conductor drives a ticket through every stage end to end', () => {
   const d = seeded()
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   const rec = startTicket(d, 'SRI-1')
+  // GitHub: the PR the commit_push stage opened reports merged when the factory merges it
+  d.world.fail = (c) => (c.cmd === 'gh' && c.args[0] === 'pr' && c.args[1] === 'view' ? { code: 0, stdout: JSON.stringify({ state: 'MERGED', headRefOid: 'abc' }), stderr: '' } : null)
   const term = rec.agentTerminal!
   const agent: (typeof d.world.agents)[number] = { state: 'done', worktreeId: 'repo-1::/wt/sri-1', terminalHandle: term, sessionId: 'sess' }
   d.world.agents.push(agent)
@@ -294,7 +296,7 @@ test('conductor drives a ticket through every stage end to end', () => {
         agent.programStatus = null
         return
       }
-      reportStage(d, 'SRI-1', t.stage!, 'done', undefined, t.stage === 'commit_push' ? 'https://gh/pr/7' : undefined)
+      reportStage(d, 'SRI-1', t.stage!, 'done', undefined, t.stage === 'commit_push' ? 'https://github.com/octo/demo/pull/7' : undefined)
       agent.state = 'done'
     }
   }
@@ -309,7 +311,7 @@ test('conductor drives a ticket through every stage end to end', () => {
   assert.equal(d.world.worktrees['/wt/sri-1'].displayName, '✅ SRI-1 Scaffold')
   assert.equal(d.world.worktrees['/wt/sri-1'].status, 'completed')
   const sent = d.world.sentTo(term)
-  assert.deepEqual(sent.filter((s) => s.startsWith('/sf-stage')).map((s) => s.split(' ')[2]), [...STAGE_IDS])
+  assert.deepEqual(sent.filter((s) => s.startsWith('/sf-stage')).map((s) => s.split(' ')[2]), STAGE_IDS.filter((s) => s !== 'merge'), 'every stage prompts the agent except merge, which the factory does itself')
   assert.ok(!sent.some((s) => s.startsWith('/model') || s === '/clear'), 'never touches the saved default model')
   assert.equal(sent.filter((s) => s.startsWith('/compact')).length, 2)
   assert.ok(log.some((l) => l === 'SRI-1: ↻ relaunch on claude-sonnet-5-5 (fresh context)'), 'fresh context before QA')

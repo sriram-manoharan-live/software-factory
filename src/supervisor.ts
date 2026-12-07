@@ -341,7 +341,9 @@ export type Background = (cmd: string, args: string[]) => { stop: () => void }
 export const realBackground: Background = (cmd, args) => {
   const child = spawn(cmd, args, { stdio: 'ignore' })
   child.on('error', () => {}) // e.g. caffeinate missing on non-macOS hosts
-  return { stop: () => void child.kill() }
+  // Only signal a child that really started and still runs: with no pid, kill() would signal this
+  // whole process group (the supervisor's own terminal).
+  return { stop: () => void (child.pid !== undefined && child.exitCode === null && child.signalCode === null && child.kill()) }
 }
 
 /**
