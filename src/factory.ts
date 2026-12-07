@@ -60,6 +60,27 @@ export function bootstrapProject(d: Deps, p: LinearProject, opts: { launchPlanne
   return rec
 }
 
+/** Record a plan's tickets for a factory-only (`local-`) project, which Linear cannot list. */
+export function adoptPlanTickets(d: Deps, projectId: string, identifiers: string[]): void {
+  for (const id of identifiers) {
+    const issue = d.linear.getIssue(id)
+    d.store.upsertTicket(id, (t) => t ?? { identifier: id, projectId, title: issue.title, url: issue.url, estimate: issue.estimate, labels: issue.labels, stages: {}, status: 'ready' })
+  }
+}
+
+/** Move a factory-only project's tickets into a real Linear project and re-key its records. */
+export function linkProject(d: Deps, localId: string, linearProjectId: string): ProjectRecord {
+  const local = d.store.getProject(localId)
+  if (!local) throw new Error(`unknown project: ${localId}`)
+  if (!localId.startsWith('local-')) throw new Error(`${localId} is already a Linear project`)
+  for (const t of d.store.listTickets(localId)) {
+    d.linear.setProject(t.identifier, linearProjectId)
+    d.store.updateTicket(t.identifier, (r) => ({ ...r, projectId: linearProjectId }))
+  }
+  const { updatedAt: _u, ...rest } = local
+  return d.store.putProject({ ...rest, id: linearProjectId })
+}
+
 export function markPlanned(d: Deps, projectId: string): ProjectRecord {
   return d.store.updateProject(projectId, (p) => ({ ...p, phase: 'planned' }))
 }
@@ -81,6 +102,7 @@ export interface TicketView {
   linearState: string
   contextPct: number | null
   hasTerminal: boolean
+  hasWorkspace: boolean
   prUrl: string | null
 }
 
@@ -139,6 +161,7 @@ export function projectView(d: Deps, projectId: string): ProjectView {
       linearState: byId[id].stateName,
       contextPct: contextPct(rec?.contextTokens ?? null, d.cfg),
       hasTerminal: Boolean(rec?.agentTerminal),
+      hasWorkspace: Boolean(rec?.worktreeSelector) && rec?.status !== 'closed',
       prUrl: rec?.prUrl ?? null
     }
   })

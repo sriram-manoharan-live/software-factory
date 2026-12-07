@@ -196,6 +196,10 @@ export class Linear {
     return toIssue(this.orca<{ issue: RawIssue }>(args, input.body).issue)
   }
 
+  setProject(identifier: string, projectId: string): void {
+    this.orca(['save-issue', identifier, '--project', projectId])
+  }
+
   addBlockedBy(identifier: string, blocker: string): void {
     this.orca(['relation', 'add', identifier, '--related', blocker, '--type', 'blocked-by'])
   }

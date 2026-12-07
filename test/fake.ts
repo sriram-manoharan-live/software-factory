@@ -225,6 +225,13 @@ export class World {
         })
         return this.ok({ issue: this.raw(issue) })
       }
+      case 'save-issue': {
+        const i = target(id)
+        if (!i) return this.err('linear_not_found', 'missing')
+        const project = this.flag(rest, 'project')
+        if (project) i.project = { id: project }
+        return this.ok({ issue: this.raw(i) })
+      }
       case 'relation add': {
         const i = target(rest[1])
         const other = this.flag(rest, 'related') as string

@@ -1,5 +1,5 @@
 {
-  "projectId": "REPLACE_WITH_LINEAR_PROJECT_ID",
+  "projectId": "local-software-factory",
   "summary": "Software Factory: a Linear-driven factory for Orca. New Linear projects get a GitHub repo, an Orca project and a planning agent; plans become dependent Linear tickets; each ticket runs in its own Orca workspace through a staged agent pipeline driven by a deterministic conductor, tracked in an Action Center web app and an Orca plugin.",
   "tickets": [
     { "key": "core-config-state", "title": "Core: config, process runner, durable state store", "description": "Config with defaults deep-merged from ~/.software-factory/config.json, an injectable process runner, and a per-ticket/per-project JSON state store with atomic writes and mkdir locks.", "acceptance": ["Config validation rejects unknown stages and out-of-range auto-compact", "Concurrent writers never corrupt a ticket file; stale locks are broken", "100% test coverage"], "estimate": 2, "dependsOn": [] },

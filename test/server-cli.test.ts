@@ -178,6 +178,29 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.match(last(), /"scaffold": "SRI-101"/)
   writeFileSync(planFile, JSON.stringify({ projectId: 'p-unknown', summary: 's', tickets: [{ key: 'x', title: 'X', description: 'd', acceptance: ['a'], dependsOn: [] }] }))
   await run('plan', 'apply', planFile)
+  // a factory-only project: tickets are created without a Linear project and recorded locally
+  d.store.putProject({ id: 'local-meta', name: 'Meta', slug: 'meta', phase: 'bootstrapped', createdAt: 0 })
+  writeFileSync(planFile, JSON.stringify({ projectId: 'local-meta', summary: 's', tickets: [
+    { key: 'one', title: 'One', description: 'd', acceptance: ['a'], dependsOn: [] },
+    { key: 'two', title: 'Two', description: 'd', acceptance: ['a'], dependsOn: ['one'] }
+  ] }))
+  await run('plan', 'apply', planFile)
+  const [one, two] = last().split('\n').map((l) => l.split(' ')[0])
+  assert.equal(w.issues[one].project, null)
+  assert.deepEqual(w.issues[two].blockedBy, [one])
+  assert.equal(d.store.getTicket(two)!.projectId, 'local-meta')
+  await run('plan', 'apply', planFile)
+  assert.equal(d.store.getProject('local-meta')!.phase, 'planned')
+  await run('graph', 'local-meta')
+  assert.ok(out.slice(-4).some((l) => l.includes(`${two} Two  ← ${one}`)))
+  // later, a real Linear project exists: link moves tickets and the project record
+  await run('project', 'link', 'local-meta', 'lin-123')
+  assert.equal(last(), 'linked Meta → Linear project lin-123')
+  assert.deepEqual(w.issues[one].project, { id: 'lin-123' })
+  assert.equal(d.store.getTicket(one)!.projectId, 'lin-123')
+  assert.equal(d.store.getProject('lin-123')!.phase, 'planned')
+  await assert.rejects(run('project', 'link', 'local-none', 'x'), /unknown project/)
+  await assert.rejects(run('project', 'link', 'p1', 'x'), /already a Linear project/)
   await assert.rejects(run('plan', 'frob', planFile), /unknown: sf plan frob/)
   await assert.rejects(run('plan', 'apply'), /missing plan.json/)
 
@@ -305,7 +328,10 @@ test('install links skills and writes the sf wrapper, refusing foreign dirs', as
   const lines = install(root, skills, bin)
   assert.equal(lines.length, 3)
   assert.equal(readlinkSync(join(skills, 'sf-a')), join(root, 'skills', 'sf-a'))
-  assert.match(readFileSync(join(bin, 'sf'), 'utf8'), /exec node --no-warnings=ExperimentalWarning ".*bin\/sf.ts" "\$@"/)
+  const wrapper = readFileSync(join(bin, 'sf'), 'utf8')
+  assert.match(wrapper, /PATH="\/Applications\/Orca\.app\/Contents\/Resources\/bin:/)
+  assert.ok(wrapper.includes(`exec ${JSON.stringify(process.execPath)} --no-warnings=ExperimentalWarning`))
+  assert.match(wrapper, /bin\/sf.ts" "\$@"/)
   assert.equal(lstatSync(join(bin, 'sf')).mode & 0o111, 0o111)
   install(root, skills, bin) // re-install replaces our own links
   assert.ok(lstatSync(join(skills, 'sf-b')).isSymbolicLink())

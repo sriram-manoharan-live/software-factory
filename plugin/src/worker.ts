@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildSnapshot, expandHome, memo, statusBar, transitions, type ProjectRecord, type Snapshot, type TicketRecord } from './model.ts'
 import './protocol.ts'
@@ -52,10 +52,16 @@ export function loadSnapshot(s: Settings, home = homedir()): Snapshot {
   })
 }
 
+/** PATH for `sf`: the worker's own PATH can miss the orca CLI, node and gh. */
+export function sfPath(env: Record<string, string | undefined> = process.env): string {
+  const dirs = [env.ORCA_CLI_BIN_DIR, '/Applications/Orca.app/Contents/Resources/bin', dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH ?? '').split(':'), '/usr/bin', '/bin']
+  return [...new Set(dirs.filter((d): d is string => Boolean(d)))].join(':')
+}
+
 /** Run `sf <args>`; resolves with stdout or rejects with the CLI's error text. */
 export function runSf(s: Settings, args: string[], home = homedir()): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(expandHome(s.sfPath, home), args, { timeout: 60_000 }, (err, stdout, stderr) => {
+    execFile(expandHome(s.sfPath, home), args, { timeout: 60_000, env: { ...process.env, PATH: sfPath() } }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()))
       else resolve(stdout.trim())
     })

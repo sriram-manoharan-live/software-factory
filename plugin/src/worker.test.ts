@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { projects, tickets } from './fixtures.ts'
-import { loadSnapshot, runSf } from './worker.ts'
+import { loadSnapshot, runSf, sfPath } from './worker.ts'
 import * as main from './worker.ts'
 
 function stateDir(): { dir: string; sf: string; log: string } {
@@ -31,6 +31,14 @@ test('loadSnapshot reads state files, skipping partial writes; missing dirs are 
   assert.equal(snap.tickets.length, 4)
   assert.equal(snap.tickets[0].project, 'Demo App')
   assert.equal(loadSnapshot({ stateDir: '~/nope-sf', sfPath: '', actionCenterUrl: 'u', compactWarnPct: 60, notify: true }, '/tmp').tickets.length, 0)
+})
+
+test('sfPath puts the orca CLI dir first, keeps PATH, drops duplicates', () => {
+  const p = sfPath({ ORCA_CLI_BIN_DIR: '/orca/bin', PATH: '/a:/usr/bin' }).split(':')
+  assert.equal(p[0], '/orca/bin')
+  assert.ok(p.includes('/a') && p.includes('/Applications/Orca.app/Contents/Resources/bin'))
+  assert.equal(p.filter((x) => x === '/usr/bin').length, 1)
+  assert.ok(sfPath({}).split(':').includes('/bin'))
 })
 
 test('runSf resolves stdout and rejects with stderr', async () => {

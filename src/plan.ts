@@ -87,7 +87,8 @@ export function applyPlan(plan: Plan, sink: PlanSink, checkpointDir: string): Ap
     const issue = sink.createIssue({
       title: t.title,
       body: ticketBody(t, t.dependsOn.map((d) => applied.keys[d])),
-      project: plan.projectId,
+      // `local-` projects exist only in the factory: the issue is created without a Linear project.
+      project: plan.projectId.startsWith('local-') ? undefined : plan.projectId,
       estimate: t.estimate ?? null,
       labels: t.labels
     })

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
 import { agentLoop, type Interactive } from './agent.ts'
 import { conduct } from './conductor.ts'
-import { actOnTicket, bootstrapProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
+import { actOnTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { STATUS_ICON } from './status.ts'
@@ -47,6 +47,7 @@ Projects
   sf watch [--dry-run|--check]      Bootstrap Linear projects newly in "started" status
   sf project create <name> [--description <text>]   Create a Linear project (needs API key)
   sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
+  sf project link <local-id> <linearProjectId>   Move a factory-only project into Linear
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
@@ -152,6 +153,11 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(json ? p : `created Linear project ${p.name} (${p.id}) ${p.url ?? ''}`)
         return 0
       }
+      if (sub === 'link') {
+        const rec = linkProject(d, need(rest[0], 'local project id'), need(rest[1], 'Linear project id'))
+        print(`linked ${rec.name} → Linear project ${rec.id}`)
+        return 0
+      }
       if (sub === 'bootstrap') {
         const id = need(rest[0], 'projectId')
         const p = (await d.linear.listProjects()).find((x) => x.id === id)
@@ -171,6 +177,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       }
       if (sub === 'apply') {
         const applied = applyPlan(plan, d.linear, join(d.cfg.home, 'plans'))
+        if (plan.projectId.startsWith('local-')) adoptPlanTickets(d, plan.projectId, Object.values(applied.keys))
         if (d.store.getProject(plan.projectId)) markPlanned(d, plan.projectId)
         print(json ? applied : Object.entries(applied.keys).map(([k, v]) => `${v}  ${k}`).join('\n'))
         return 0
@@ -290,11 +297,17 @@ export function install(factoryRoot: string, skillsDir: string, binDir: string):
     done.push(`skill ${name} → ${target}`)
   }
   const wrapper = join(binDir, 'sf')
-  writeFileSync(wrapper, `#!/bin/sh\nexec node --no-warnings=ExperimentalWarning ${JSON.stringify(join(factoryRoot, 'bin', 'sf.ts'))} "$@"\n`)
+  // Absolute node, and Orca's CLI dir on PATH, so sf works from plugin workers and automations too.
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nPATH="${ORCA_BIN_DIRS}:$PATH"\nexport PATH\nexec ${JSON.stringify(process.execPath)} --no-warnings=ExperimentalWarning ${JSON.stringify(join(factoryRoot, 'bin', 'sf.ts'))} "$@"\n`
+  )
   chmodSync(wrapper, 0o755)
   done.push(`sf → ${wrapper}`)
   return done
 }
+
+const ORCA_BIN_DIRS = '/Applications/Orca.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin'
 
 const isLink = (p: string): boolean => {
   try {

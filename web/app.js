@@ -97,16 +97,18 @@ function renderGraph(v) {
   for (const t of v.tickets) {
     const n = L.nodes[t.id]
     const doneStages = t.stages.filter((s) => s.status === 'done').length
+    const piped = t.stages.some((s) => s.status !== 'pending')
     const g = el('svg:g', { class: `node${state.selected === t.id ? ' sel' : ''}`, transform: `translate(${n.x},${n.y})`, tabindex: 0, on: { click: () => renderDrawer(t.id) } })
     g.append(
       el('svg:rect', { class: 'card', width: n.w, height: n.h, rx: 10 }),
       el('svg:rect', { width: 5, height: n.h, rx: 2.5, fill: t.color }),
       el('svg:text', { x: 14, y: 20, class: 'id' }, `${t.status === 'done' || t.status === 'closed' ? '✓ ' : ''}${t.id}`),
       el('svg:text', { x: 14, y: 38 }, t.title.length > 28 ? `${t.title.slice(0, 27)}…` : t.title),
-      el('svg:text', { x: 14, y: 56, class: 'sub' }, `${STATUS[t.status]}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''} · ${doneStages}/${t.stages.length}`)
+      el('svg:text', { x: 14, y: 56, class: 'sub' }, `${STATUS[t.status]}${t.stageLabel && t.status !== 'done' ? ` · ${t.stageLabel}` : ''}${piped ? ` · ${doneStages}/${t.stages.length}` : ''}`)
     )
-    t.stages.forEach((s, i) => g.append(el('svg:rect', { x: 14 + i * 15, y: 62, width: 12, height: 3, rx: 1.5, fill: s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)' })))
-    if (t.status !== 'closed' && t.status !== 'blocked') {
+    // Stage bar only for tickets that have been through the pipeline.
+    if (piped) t.stages.forEach((s, i) => g.append(el('svg:rect', { x: 14 + i * 15, y: 62, width: 12, height: 3, rx: 1.5, fill: s.status === 'done' ? 'var(--s-done)' : s.status === 'running' ? t.color : s.status === 'failed' ? 'var(--s-failed)' : 'var(--line)' })))
+    if (t.status !== 'closed' && t.status !== 'blocked' && (t.status !== 'done' || t.hasWorkspace)) {
       const icon = t.status === 'done' ? '✕' : t.hasTerminal ? '⚡' : '▶'
       const title = t.status === 'done' ? 'Close workspace' : t.hasTerminal ? 'Prompt agent in its Orca terminal' : 'Start ticket'
       g.append(el('svg:g', { class: 'act', transform: `translate(${n.w - 22},20)`, on: { click: (ev) => { ev.stopPropagation(); quickAction(t) } } },
@@ -154,7 +156,7 @@ function renderDrawer(id) {
         refresh()
       } } }, t.hasTerminal ? '⚡ Send to agent' : '▶ Start'),
       el('button', { class: 'btn', disabled: !t.hasTerminal, on: { click: async () => { await call('POST', `/api/tickets/${t.id}/act`, { prompt: '/compact' }); toast('Compacting') } } }, 'Compact'),
-      t.status === 'done' ? el('button', { class: 'btn', on: { click: () => quickAction(t) } }, 'Close workspace') : null)
+      t.status === 'done' && t.hasWorkspace ? el('button', { class: 'btn', on: { click: () => quickAction(t) } }, 'Close workspace') : null)
   )
   renderProject()
 }
