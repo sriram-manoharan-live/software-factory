@@ -34,6 +34,8 @@ export interface ProjectRecord {
   orcaRepoId?: string
   phase: 'detected' | 'bootstrapped' | 'planned'
   run?: ProjectRun
+  /** Linear ticket that collects the plan, run reports and test recordings (never worked). */
+  summaryTicket?: string
   createdAt: number
   updatedAt: number
 }

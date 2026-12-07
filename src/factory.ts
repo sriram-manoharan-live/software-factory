@@ -138,7 +138,7 @@ export function projectView(d: Deps, projectId: string): ProjectView {
   if (!project) throw new Error(`unknown project: ${projectId}`)
   // Linear's project issues plus tickets adopted into this project with `sf start --project`.
   // Projects with a `local-` id exist only in the factory, so Linear is not asked for them.
-  const listed = projectId.startsWith('local-') ? [] : d.linear.listProjectIssues(projectId)
+  const listed = (projectId.startsWith('local-') ? [] : d.linear.listProjectIssues(projectId)).filter((i) => i.identifier !== project.summaryTicket)
   const known = new Set(listed.map((i) => i.identifier))
   const adopted = d.store
     .listTickets(projectId)

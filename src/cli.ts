@@ -11,6 +11,7 @@ import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
 import { projectReport } from './report.ts'
+import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
 import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
@@ -59,6 +60,8 @@ Projects
   sf project replan <id> [--goal <text>]  Pause and open the planner to revise the remaining work
   sf project run <id> [--json]      Run state and log
   sf project report <id> [--run <n>] [--post <ISSUE>] [--append <file.md>]   Markdown record of a run
+  sf project summary <id>           The project's summary ticket (created when it is planned)
+  sf project record <id> [files...] [--run <n>]   Upload test assets and post the run report to the summary ticket
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
@@ -199,6 +202,16 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
         return 0
       }
+      if (sub === 'summary') {
+        print(ensureSummaryTicket(d, need(rest[0], 'projectId')))
+        return 0
+      }
+      if (sub === 'record') {
+        const id = need(rest[0], 'projectId')
+        const r = recordRun(d, id, rest.slice(1), typeof flags.run === 'string' ? Number(flags.run) : undefined)
+        print(`recorded on ${r.ticket}${r.assets.length ? `\n${r.assets.map((a) => `  ${a.url}`).join('\n')}` : ''}`)
+        return 0
+      }
       if (sub === 'report') {
         const id = need(rest[0], 'projectId')
         const extra = typeof flags.append === 'string' ? [readFileSync(flags.append, 'utf8').trim()] : []
@@ -243,7 +256,13 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       if (sub === 'apply') {
         const applied = applyPlan(plan, d.linear, join(d.cfg.home, 'plans'))
         if (plan.projectId.startsWith('local-')) adoptPlanTickets(d, plan.projectId, Object.values(applied.keys))
-        if (d.store.getProject(plan.projectId)) markPlanned(d, plan.projectId)
+        if (d.store.getProject(plan.projectId)) {
+          markPlanned(d, plan.projectId)
+          // Every project gets a summary ticket when it is planned; each plan/replan is recorded there.
+          const tree = projectView(d, plan.projectId).levels.map((ids, i) => `- Stage ${i + 1}: ${ids.join(', ')}`)
+          const created = Object.entries(applied.keys).map(([k, v]) => `${v} (${k})`).join(', ')
+          postToSummary(d, plan.projectId, [`## Plan applied`, '', plan.summary, '', `Tickets: ${created}${applied.canceled?.length ? ` · canceled: ${applied.canceled.join(', ')}` : ''}`, '', '### Stages', '', ...tree].join('\n'))
+        }
         print(json ? applied : Object.entries(applied.keys).map(([k, v]) => `${v}  ${k}`).join('\n'))
         return 0
       }

@@ -5,6 +5,8 @@
 import { pathSelector } from './orca.ts'
 import { shq, type Deps, type ProjectView } from './factory.ts'
 import type { ProjectRecord, ProjectRun, RunLogEntry } from './state.ts'
+import { projectReport } from './report.ts'
+import { postToSummary } from './summary.ts'
 
 export function runOf(p: ProjectRecord): ProjectRun {
   return p.run ?? { state: 'idle', runs: 0, log: [] }
@@ -77,6 +79,11 @@ export function advance(d: Deps, view: ProjectView): string[] {
   const run = runOf(must(d, id))
   if (level === null) {
     update(d, id, (r) => ({ ...r, state: 'done', finishedAt: d.store.now(), level: null }), { kind: 'finished', message: `run ${run.runs} finished: all ${view.tickets.length} tickets done` })
+    try {
+      postToSummary(d, id, projectReport(d, id, run.runs))
+    } catch {
+      // the report is best effort; the run is finished either way
+    }
     return []
   }
   if (run.level !== level) {
