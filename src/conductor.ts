@@ -87,9 +87,17 @@ export function trustKey(screen: string): '\r' | '\x1b[B' | null {
   return TRUST_PROMPT.test(selected) ? '\r' : '\x1b[B'
 }
 
-/** Answer a trust prompt one key at a time; true while one is showing. */
+/** Claude's "usage limit has reset · Press enter to continue" prompt after a rate-limit wait. */
+export const USAGE_RESET_PROMPT = /usage limit has reset[\s\S]*Press enter to continue/i
+
+/** The key that unblocks a blocking prompt the factory may answer (folder trust, usage reset). Pure. */
+export function unblockKey(screen: string): '\r' | '\x1b[B' | null {
+  return trustKey(screen) ?? (USAGE_RESET_PROMPT.test(screen) ? '\r' : null)
+}
+
+/** Answer a trust or usage-reset prompt one key at a time; true while one is showing. */
 export function acceptTrust(d: Deps, terminal: string): boolean {
-  const key = trustKey(d.orca.screen(terminal))
+  const key = unblockKey(d.orca.screen(terminal))
   if (key) d.orca.send(terminal, key, false)
   return key !== null
 }

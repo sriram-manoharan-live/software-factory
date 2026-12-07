@@ -104,3 +104,30 @@ test('folder-trust prompt: Enter only on "Yes", otherwise move down; supervisor 
   for (let i = 0; i < 12; i++) startPlanning(d, 'p1')
   assert.equal(d.store.getProject('p1')!.helperTerminals!.length, 10)
 })
+
+test('usage-reset prompt: helper and ticket agents get Enter after a rate-limit wait', async () => {
+  const { unblockKey, acceptTrust } = await import('../src/conductor.ts')
+  const { superviseTick } = await import('../src/supervisor.ts')
+  const reset = ['∷ Usage limit has reset · Press enter to continue', '❯', '  ⚠ Your usage limit has reset', '    Press enter to continue'].join('\n')
+  assert.equal(unblockKey(reset), '\r')
+  assert.equal(unblockKey(' ❯ No, exit\n   Yes, I trust this folder'), '\x1b[B', 'trust prompt still wins')
+  assert.equal(unblockKey('∷ Usage limit reached · set to continue automatically at 1:10pm'), null, 'still waiting: nothing to press')
+
+  const d = seeded()
+  const scope = startScoping(d, 'p1')
+  d.world.terminals[scope].screen = reset
+  assert.equal(acceptTrust(d, scope), true)
+  assert.equal(d.world.sentTo(scope).at(-1), '\r')
+
+  const agent = d.orca.createTerminal('path:/x', 'SRI-1', 'claude', true)
+  const idle = d.orca.createTerminal('path:/x', 'SRI-2', 'claude', true)
+  d.store.upsertTicket('SRI-1', () => ({ identifier: 'SRI-1', projectId: 'p1', title: 't', stages: {}, status: 'running', agentTerminal: agent }))
+  d.store.upsertTicket('SRI-2', () => ({ identifier: 'SRI-2', projectId: 'p1', title: 't', stages: {}, status: 'running', agentTerminal: idle }))
+  d.world.terminals[agent].screen = reset
+  d.world.terminals[idle].screen = 'working…'
+  d.world.terminals[scope].screen = 'working…'
+  const r = superviseTick(d, { now: () => 1, readRateLimit: () => null, readApiError: () => null, pidAlive: () => true })
+  assert.equal(d.world.sentTo(agent).at(-1), '\r')
+  assert.ok(!d.world.sentTo(idle).includes('\r'))
+  assert.deepEqual(r.events.filter((e) => e.kind === 'resumed').map((e) => e.ticket), ['SRI-1'])
+})

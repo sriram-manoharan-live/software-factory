@@ -3,7 +3,7 @@
 // tickets as slots free up, and repairs what it can: dead agents, stale conductors, failed
 // stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
 // <state>/supervisor.json for the Action Center and plugin.
-import { acceptTrust, pidAlive } from './conductor.ts'
+import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
 import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
@@ -143,10 +143,18 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
     }
   }
 
-  // Scope / plan / replan agents have no conductor: answer their folder-trust prompt here.
+  // Scope / plan / replan agents have no conductor, and a ticket agent can sit on the
+  // usage-reset prompt after a rate-limit wait: answer folder-trust and usage-reset prompts here.
   for (const p of d.store.listProjects()) {
     for (const term of p.helperTerminals ?? []) {
-      if (d.orca.terminalAlive(term) && acceptTrust(d, term)) ev({ kind: 'trusted-folder', project: p.id, message: `${p.name}: accepted the folder-trust prompt in ${term}` })
+      if (d.orca.terminalAlive(term) && acceptTrust(d, term)) ev({ kind: 'trusted-folder', project: p.id, message: `${p.name}: answered a blocking prompt (folder trust / usage reset) in ${term}` })
+    }
+  }
+  for (const t of activeTickets(d)) {
+    if (!t.agentTerminal || !d.orca.terminalAlive(t.agentTerminal)) continue
+    if (USAGE_RESET_PROMPT.test(d.orca.screen(t.agentTerminal))) {
+      d.orca.send(t.agentTerminal, '\r', false)
+      ev({ kind: 'resumed', ticket: t.identifier, project: t.projectId, message: `${t.identifier}: usage limit reset, continued the agent` })
     }
   }
   const hold = throttle(usage, cooldownUntil, now, d.cfg, fallbackAvailable(d.cfg, live(), 'claude', now))
