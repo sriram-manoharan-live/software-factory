@@ -170,6 +170,11 @@ test('context: pending background subagents and shell tasks', () => {
   assert.deepEqual(pendingBackgroundTasks(text + '\n' + done('a1')), ['b2'])
   assert.deepEqual(pendingBackgroundTasks([text, done('a1'), done('b2')].join('\n')), [])
   assert.deepEqual(pendingBackgroundTasks(row({ type: 'user', message: {} })), [])
+  // newer Claude Code records completions as queue-operation / queued-command attachment rows
+  const queued = row({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>' })
+  const attached = row({ type: 'attachment', attachment: { type: 'queued_command', prompt: '<task-notification>\n<task-id>b2</task-id>' } })
+  assert.deepEqual(pendingBackgroundTasks([text, queued].join('\n')), ['b2'])
+  assert.deepEqual(pendingBackgroundTasks([text, queued, attached].join('\n')), [])
   const home = tmp()
   assert.deepEqual(backgroundTasksForCwd('/w', home), [])
   const dir = claudeProjectDir('/w', home)

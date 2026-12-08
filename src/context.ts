@@ -70,7 +70,9 @@ export function pendingBackgroundTasks(text: string): string[] {
     const r = row.toolUseResult
     const id = r?.isAsync ? r.agentId : r?.backgroundTaskId
     if (id) launched.push(id)
-    if (row.type === 'user') for (const m of JSON.stringify(row.message?.content ?? '').matchAll(/<task-id>([^<]+)<\/task-id>/g)) finished.add(m[1])
+    // Completion notices arrive as user rows, or (newer Claude Code) as queue-operation and
+    // queued-command attachment rows; only the assistant's own text could merely quote one.
+    if (row.type !== 'assistant') for (const m of JSON.stringify(row).matchAll(/<task-id>([^<]+)<\/task-id>/g)) finished.add(m[1])
   }
   return launched.filter((id) => !finished.has(id))
 }
