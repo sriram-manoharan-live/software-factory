@@ -70,10 +70,19 @@ export class Linear {
   readonly cfg: FactoryConfig
   readonly run: Runner
   readonly fetcher: Fetcher
-  constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher) {
+  readonly now: () => number
+  /**
+   * Relations change only when a plan is applied or revised, but every supervisor tick reads them
+   * for every ticket (about 1.5s per CLI call), so they are cached briefly. Local writes invalidate;
+   * another process's writes (the planner) show up when the entry expires.
+   */
+  static readonly RELATIONS_TTL_MS = 5 * 60_000
+  private readonly relCache = new Map<string, { at: number; value: Relation[] }>()
+  constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now) {
     this.cfg = cfg
     this.run = run
     this.fetcher = fetcher
+    this.now = now
   }
 
   private orca<T>(args: string[], input?: string): T {
@@ -174,8 +183,12 @@ export class Linear {
   }
 
   relations(identifier: string): Relation[] {
+    const hit = this.relCache.get(identifier)
+    if (hit && this.now() - hit.at < Linear.RELATIONS_TTL_MS) return hit.value
     const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'])
-    return r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
+    const value = r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
+    this.relCache.set(identifier, { at: this.now(), value })
+    return value
   }
 
   /** Identifiers that block `identifier`. */
@@ -202,6 +215,8 @@ export class Linear {
 
   addBlockedBy(identifier: string, blocker: string): void {
     this.orca(['relation', 'add', identifier, '--related', blocker, '--type', 'blocked-by'])
+    this.relCache.delete(identifier)
+    this.relCache.delete(blocker)
   }
 
   setState(identifier: string, state: string): void {

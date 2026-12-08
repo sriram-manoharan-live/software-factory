@@ -94,8 +94,22 @@ test('linear: CLI-backed issue operations', () => {
   d.linear.createIssue({ title: 'bare', body: 'b' })
   assert.ok(!w.calls.at(-1)!.args.includes('--project'))
 
+  // relations are cached (per-tick reads); a local write invalidates both ends, expiry the rest
+  assert.deepEqual(d.linear.blockedBy('SRI-3'), [])
+  const relCalls = () => w.calls.filter((c) => c.args.includes('--relations')).length
+  const before = relCalls()
+  assert.deepEqual(d.linear.blockedBy('SRI-3'), [])
+  assert.equal(relCalls(), before, 'second read served from cache')
   d.linear.addBlockedBy('SRI-3', 'SRI-2')
   assert.deepEqual(w.issues['SRI-3'].blockedBy, ['SRI-2'])
+  assert.deepEqual(d.linear.blockedBy('SRI-3'), ['SRI-2'], 'write invalidates')
+  let clock = 0
+  const timed = new Linear(d.cfg, d.run, undefined, () => clock)
+  assert.deepEqual(timed.blockedBy('SRI-1'), [])
+  w.issues['SRI-1'].blockedBy = ['SRI-9']
+  assert.deepEqual(timed.blockedBy('SRI-1'), [], 'cached until it expires')
+  clock = Linear.RELATIONS_TTL_MS
+  assert.deepEqual(timed.blockedBy('SRI-1'), ['SRI-9'])
   d.linear.setState('SRI-1', 'In Progress')
   assert.equal(w.issues['SRI-1'].state.type, 'started')
   assert.throws(() => d.linear.setState('SRI-1', 'Nope'), /linear_invalid_state/)
