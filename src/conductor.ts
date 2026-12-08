@@ -8,7 +8,7 @@ import { mergePr } from './prflow.ts'
 import { isPaused } from './supervisor.ts'
 import { projectPaused } from './projectrun.ts'
 import { parseQuestion, withHistory } from './question.ts'
-import { contextActionBefore, firstStage, nextStage, stageDef, stagePrompt } from './pipeline.ts'
+import { contextActionBefore, firstStage, nextStage, stageDef } from './pipeline.ts'
 import { chooseProvider, providerModel, providerPrompt, providerState, type ProviderId } from './providers.ts'
 import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
@@ -145,7 +145,7 @@ export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions
   const live = d.orca.agentState(rec.worktreeSelector, term)
   if (live && live.state !== 'done') return null
   waitFor(() => agentReady(d, term), opts.waitMs ?? 90_000, sleep)
-  const text = stagePrompt(identifier, rec.stage)
+  const text = providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage, d.factoryRoot, false)
   submitPrompt(d, term, text, sleep)
   return text
 }

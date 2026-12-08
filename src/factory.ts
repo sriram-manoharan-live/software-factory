@@ -9,7 +9,8 @@ import { bootstrapRepo, slugify } from './github.ts'
 import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
 import type { Linear, LinearIssue, LinearProject } from './linear.ts'
 import { pathSelector, type Orca } from './orca.ts'
-import { contextPct, firstStage, STAGES, stageDef, stagePrompt } from './pipeline.ts'
+import { contextPct, firstStage, STAGES, stageDef } from './pipeline.ts'
+import { providerPrompt } from './providers.ts'
 import type { HistoryEntry, ProjectRecord, Question, Store, TicketRecord } from './state.ts'
 import { sidebarName, STATUS_COLOR, statusFromLinear, type TicketStatus } from './status.ts'
 
@@ -284,7 +285,7 @@ export function actOnTicket(d: Deps, identifier: string, prompt?: string): { sta
     startTicket(d, identifier, { force: true })
     return { started: true, prompt: null }
   }
-  const text = prompt?.trim() || (rec.stage ? stagePrompt(identifier, rec.stage) : stagePrompt(identifier, firstStage()))
+  const text = prompt?.trim() || providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage ?? firstStage(), d.factoryRoot, false)
   d.orca.send(rec.agentTerminal, text)
   d.orca.focus(rec.agentTerminal)
   d.store.updateTicket(identifier, (t) => ({ ...t, status: t.status === 'failed' || t.status === 'needs_input' ? 'running' : t.status }))

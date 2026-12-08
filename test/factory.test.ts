@@ -167,6 +167,13 @@ test('tickets: report stage, act, QA report, close', () => {
   assert.equal(actOnTicket(d, 'SRI-1').prompt, '/sf-stage SRI-1 commit_push')
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: null, status: 'failed' }))
   assert.equal(actOnTicket(d, 'SRI-1', '  ').prompt, '/sf-stage SRI-1 plan')
+  // the default prompt follows the ticket's provider (Codex has no /sf-stage); legacy records are Claude
+  const launch = d.store.getTicket('SRI-1')!.launch
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: { ...t.launch!, provider: 'codex' } }))
+  assert.match(actOnTicket(d, 'SRI-1').prompt!, /^Read and follow .*skills\/sf-stage\/SKILL\.md to run stage "plan" of ticket SRI-1/)
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: undefined }))
+  assert.equal(actOnTicket(d, 'SRI-1').prompt, '/sf-stage SRI-1 plan')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch }))
   assert.equal(d.store.getTicket('SRI-1')!.status, 'running')
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done' }))
   actOnTicket(d, 'SRI-1', 'x')
@@ -556,6 +563,11 @@ test('conductor resumes a stage that was interrupted mid-flight', () => {
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: false, stages: { implement: { status: 'done' } } }))
   assert.equal(resumeInterrupted(d, 'SRI-1'), null)
   assert.equal(resumeInterrupted(d, 'SRI-404'), null)
+  // a Codex agent is resumed with the Codex prompt; a legacy record (no launch spec) as Claude
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stages: { implement: { status: 'running' } }, launch: { ...t.launch!, provider: 'codex' } }))
+  assert.match(resumeInterrupted(d, 'SRI-1', { sleep: () => {} })!, /^Read and follow .*stage "implement" of ticket SRI-1/)
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: undefined }))
+  assert.equal(resumeInterrupted(d, 'SRI-1', { sleep: () => {} }), '/sf-stage SRI-1 implement')
 })
 
 test('question debounce: brief idle blips stay running, a settled idle turn goes red', () => {

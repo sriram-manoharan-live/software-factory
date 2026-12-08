@@ -356,7 +356,7 @@ function repair(
         retries: { ...r.retries, [stage]: used + 1 },
         stages: { ...r.stages, [stage]: { ...run, status: 'running' } }
       }))
-      d.orca.send(t.agentTerminal as string, `${stagePrompt(id, stage)} (retry ${used + 1}/${d.cfg.supervisor.maxRetries}; it failed with: ${run.note ?? 'no note'}. Diagnose the cause, fix it, then report the stage.)`)
+      d.orca.send(t.agentTerminal as string, `${providerPrompt(provider, id, stage, d.factoryRoot, false)} (retry ${used + 1}/${d.cfg.supervisor.maxRetries}; it failed with: ${run.note ?? 'no note'}. Diagnose the cause, fix it, then report the stage.)`)
       syncSidebar(d, rec)
       ev({ kind: 'retry', ...base, message: `${id}: retrying ${stageDef(stage).label} (${used + 1}/${d.cfg.supervisor.maxRetries})` })
     } else if (used === d.cfg.supervisor.maxRetries) {
