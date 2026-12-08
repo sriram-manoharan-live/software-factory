@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { homedir } from 'node:os'
 // Orca adapter: repos, per-ticket workspaces, terminals and agent state through the `orca` CLI.
 import type { FactoryConfig } from './config.ts'
 import { runJson, type Runner } from './exec.ts'
@@ -146,6 +148,22 @@ export class Orca {
       return Boolean(r.codex?.accounts?.length || r.codex?.systemDefault?.hasAuth)
     } catch {
       return false
+    }
+  }
+
+  /**
+   * Orca signs Codex in through a managed home per account (CODEX_HOME). Panes Orca opens for the
+   * factory do not carry it, so Codex launched there must be pointed at it. null without one.
+   */
+  codexHome(env: NodeJS.ProcessEnv = process.env, appSupport = join(homedir(), 'Library', 'Application Support', 'orca')): string | null {
+    if (env.CODEX_HOME) return env.CODEX_HOME
+    if (env.ORCA_CODEX_HOME) return env.ORCA_CODEX_HOME
+    try {
+      const r = this.call<{ codex?: { accounts?: { id: string }[]; activeAccountId?: string | null } }>(['account', 'list'])
+      const id = r.codex?.activeAccountId ?? r.codex?.accounts?.[0]?.id
+      return id ? join(appSupport, 'codex-accounts', id, 'home') : null
+    } catch {
+      return null
     }
   }
 

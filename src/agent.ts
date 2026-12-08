@@ -3,7 +3,7 @@
 // its model on the command line, so switching never touches the user's saved default model.
 import type { Deps } from './factory.ts'
 import { firstStage, modelFor } from './pipeline.ts'
-import { PROVIDER_LABEL, providerArgs, providerCommand } from './providers.ts'
+import { PROVIDER_LABEL, providerArgs, providerCommand, providerEnv } from './providers.ts'
 import type { LaunchSpec, TicketRecord } from './state.ts'
 
 /** Run a command attached to this terminal; resolves with its exit code. */
@@ -36,6 +36,6 @@ export function agentLoop(d: Deps, identifier: string, spawn: Interactive, log: 
     const cmd = providerCommand(d.cfg, provider, d.run) ?? (provider === 'claude' ? d.cfg.agent.command : d.cfg.providers[provider].command)
     log(`${identifier}: launching ${PROVIDER_LABEL[provider]} on ${l.model || 'its default model'}${l.resume ? ' (continuing conversation)' : ' (fresh context)'}`)
     launched++
-    spawn(cmd, providerArgs(d.cfg, provider, l.model || null, l.resume), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(d.cfg.agent.autoCompactPct) })
+    spawn(cmd, providerArgs(d.cfg, provider, l.model || null, l.resume), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(d.cfg.agent.autoCompactPct), ...providerEnv(d, provider) })
   }
 }

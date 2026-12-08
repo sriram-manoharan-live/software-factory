@@ -12,6 +12,7 @@ import {
   fallbackAvailable,
   providerArgs,
   providerCommand,
+  providerEnv,
   providerModel,
   providerPrompt,
   providerState,
@@ -100,6 +101,23 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   assert.deepEqual(providerState(cx2).signedIn, { codex: false })
   d.world.loggedIn.add('codex')
   assert.deepEqual(providerState(cx2).signedIn, { codex: true })
+  // Codex runs with Orca's managed CODEX_HOME; Claude needs nothing extra
+  d.world.account = { codex: { accounts: [{ id: 'acc' }] } }
+  const saved = { c: process.env.CODEX_HOME, o: process.env.ORCA_CODEX_HOME }
+  delete process.env.CODEX_HOME
+  delete process.env.ORCA_CODEX_HOME
+  try {
+    assert.match(providerEnv(d, 'codex').CODEX_HOME, /codex-accounts\/acc\/home$/)
+    assert.deepEqual(providerEnv(d, 'claude'), {})
+    d.world.account = {}
+    assert.deepEqual(providerEnv(d, 'codex'), {})
+    d.world.account = { codex: { accounts: [{ id: 'acc' }] } }
+    providerState(cx2)
+    assert.match(String(d.world.calls.filter((c) => c.args.join(' ') === 'login status').at(-1)!.opts?.env?.CODEX_HOME), /codex-accounts\/acc\/home$/, 'sign-in checked as agents run')
+  } finally {
+    if (saved.c !== undefined) process.env.CODEX_HOME = saved.c
+    if (saved.o !== undefined) process.env.ORCA_CODEX_HOME = saved.o
+  }
 
   const bad = defaultConfig('/h')
   bad.providers.order = ['gemini' as never]

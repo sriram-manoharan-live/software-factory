@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { must, type Runner } from './exec.ts'
 import type { Deps } from './factory.ts'
+import { providerEnv } from './providers.ts'
 import type { TicketRecord } from './state.ts'
 
 export interface PrRef {
@@ -91,7 +92,7 @@ export function runAdversary(d: Deps, identifier: string): AdversaryResult {
   }
   if (adversary.agent === 'codex') {
     // Read-only and non-interactive: never wait for an approval no one can give.
-    const r = d.run(codexBin(), ['exec', '-s', 'read-only', '-c', 'approval_policy="never"', '-C', cwd, '--skip-git-repo-check', '-o', file, '-'], { cwd, input: prompt, timeoutMs: 20 * 60_000 })
+    const r = d.run(codexBin(), ['exec', '-s', 'read-only', '-c', 'approval_policy="never"', '-C', cwd, '--skip-git-repo-check', '-o', file, '-'], { cwd, input: prompt, timeoutMs: 20 * 60_000, env: providerEnv(d, 'codex') })
     if (r.code === 0) findings = existsSync(file) ? readFileSync(file, 'utf8') : ''
     else {
       // Codex unavailable for this run: a different Claude model than the author still reviews.

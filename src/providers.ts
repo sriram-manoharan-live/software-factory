@@ -76,6 +76,12 @@ export function fallbackAvailable(cfg: FactoryConfig, s: ProviderState, except: 
   return cfg.providers.order.some((id) => id !== except && unavailableReason(cfg, id, s, now) === null)
 }
 
+/** Extra environment a provider's CLI needs (Codex: Orca's managed sign-in home). */
+export function providerEnv(d: Pick<Deps, 'orca'>, id: ProviderId): Record<string, string> {
+  const home = id === 'codex' ? d.orca.codexHome() : null
+  return home ? { CODEX_HOME: home } : {}
+}
+
 /** Model a provider uses for a stage (Claude has per-stage models; others one configured model). */
 export function providerModel(cfg: FactoryConfig, id: ProviderId, stage: StageId, t: TicketTraits): string | null {
   return id === 'claude' ? modelFor(stage, t, cfg) : cfg.providers[id].model || null
@@ -110,8 +116,8 @@ export function providerState(d: Pick<Deps, 'cfg' | 'run' | 'orca' | 'store'>): 
   for (const id of d.cfg.providers.order) {
     const cmd = providerCommand(d.cfg, id, d.run)
     installed[id] = cmd !== null
-    // Codex's own CLI is the ground truth: an Orca-managed account does not sign in a plain `codex`.
-    if (cmd && id === 'codex') signedIn[id] = d.run(cmd, ['login', 'status']).code === 0
+    // Codex's own CLI is the ground truth, run as agents run it (with Orca's managed CODEX_HOME).
+    if (cmd && id === 'codex') signedIn[id] = d.run(cmd, ['login', 'status'], { env: providerEnv(d, id) }).code === 0
   }
   const limits = d.store.getDoc<{ providerLimits?: Partial<Record<ProviderId, number>> }>('supervisor')?.providerLimits ?? {}
   return { installed, signedIn, usage: usageFromRateLimits(d.orca.rateLimits()), limitedUntil: limits }

@@ -62,6 +62,19 @@ test('usage, codex sign-in and rate-limit parsing', () => {
   const broken = new Orca(d.cfg, () => fail())
   assert.equal(broken.usage(), null)
   assert.equal(broken.codexSignedIn(), false)
+  // Codex's managed sign-in home: the pane's env first, then Orca's active (or first) account
+  assert.equal(d.orca.codexHome({ CODEX_HOME: '/c' }), '/c')
+  assert.equal(d.orca.codexHome({ ORCA_CODEX_HOME: '/o' }), '/o')
+  d.world.account = { codex: { accounts: [{ id: 'a' }, { id: 'b' }], activeAccountId: 'b' } }
+  assert.equal(d.orca.codexHome({}, '/app'), '/app/codex-accounts/b/home')
+  d.world.account = { codex: { accounts: [{ id: 'a' }], activeAccountId: null } }
+  assert.equal(d.orca.codexHome({}, '/app'), '/app/codex-accounts/a/home')
+  assert.match(d.orca.codexHome({}) ?? '', /orca\/codex-accounts\/a\/home$/)
+  d.world.account = { codex: { accounts: [] } }
+  assert.equal(d.orca.codexHome({}), null)
+  d.world.account = {}
+  assert.equal(d.orca.codexHome({}), null)
+  assert.equal(broken.codexHome({}), null)
 
   const row = (o: object) => JSON.stringify(o)
   const limit = row({ type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', apiErrorStatus: 429, timestamp: '2026-12-07T01:00:00Z', message: { content: [{ text: "You've hit your session limit · resets 12:20am (America/New_York)" }] } })
