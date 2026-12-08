@@ -292,8 +292,12 @@ test('supervisor: a ticket on a signed-out provider moves back; an ended agent l
   d.store.updateTicket('SRI-1', (x) => ({ ...x, launch: { ...x.launch!, provider: 'claude' } }))
   d.world.terminals[rec.agentTerminal!].screen = 'SRI-1: agent exited after 9 launches\nme@mac sri-1 %'
   r = superviseTick(d, { now: () => 3000, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, status: 'needs_input' }))
+  r = superviseTick(d, { now: () => 3000, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
   assert.ok(r.events.some((e) => e.kind === 'restarted-agent' && /agent loop had ended/.test(e.message)))
-  assert.notEqual(d.store.getTicket('SRI-1')!.agentTerminal, rec.agentTerminal)
+  assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, / agent SRI-1$/, 'sf agent runs again in the same pane')
+  const after = d.store.getTicket('SRI-1')!
+  assert.deepEqual([after.status, after.launch!.resume, after.agentTerminal], ['running', true, rec.agentTerminal])
 })
 
 test('agent loop launches Codex with its CLI; links; web pane; sidebar names', async () => {

@@ -284,8 +284,9 @@ function repair(
   }
   // 1b. The agent loop gave up (its CLI kept exiting, e.g. on a login screen): start it again.
   if (agentLoopEnded(d.orca.screen(t.agentTerminal as string))) {
-    d.orca.closeTerminal(t.agentTerminal as string)
-    startTicket(d, id, { force: true })
+    // Run it again in the same pane (it is at a shell prompt); the conversation continues.
+    d.orca.send(t.agentTerminal as string, `${sfCommand(d)} agent ${id}`)
+    d.store.updateTicket(id, (r) => ({ ...r, status: r.status === 'needs_input' ? 'running' : r.status, question: null, launch: { ...(r.launch as LaunchSpec), resume: true, seq: (r.launch as LaunchSpec).seq + 1 } }))
     ev({ kind: 'restarted-agent', ...base, message: `${id}: agent loop had ended; restarted` })
     return cooldownUntil
   }
