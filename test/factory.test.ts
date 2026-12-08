@@ -345,6 +345,9 @@ test('conductor decide: entering, advancing, needs-input, failure, finish', () =
   assert.deepEqual(toAdvisor[1], { kind: 'relaunch', model: 'claude-opus-5-5', resume: true, provider: 'claude' })
   assert.deepEqual(enterStage(base({ stage: 'push', launch: { ...opus, model: 'claude-sonnet-5-5' } }), 'qa', null, cfg)[0], { kind: 'relaunch', model: 'claude-sonnet-5-5', resume: false, provider: 'claude' })
   assert.equal(enterStage(base({ stage: 'plan', launch: opus }), 'implement', 190_000, cfg)[0].kind, 'compact')
+  // merge is the factory's own step: no agent turn, whatever (or no) launch spec the ticket has
+  assert.deepEqual(enterStage(base({ stage: 'qa', launch: undefined }), 'merge', null, cfg), [{ kind: 'start-stage', stage: 'merge', model: '', provider: 'claude' }, { kind: 'merge' }])
+  assert.deepEqual(enterStage(base({ stage: 'qa', launch: { ...opus, provider: 'codex' } }), 'merge', null, cfg)[0], { kind: 'start-stage', stage: 'merge', model: opus.model, provider: 'codex' })
   // finish after the last stage
   assert.deepEqual(decide(base({ stage: 'merge', stageDoneThisTurn: true, stages: { merge: { status: 'done' } } }), obs('done'), cfg), [{ kind: 'finish' }])
   // done reported but turn still running: wait
