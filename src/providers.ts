@@ -91,7 +91,8 @@ export function providerModel(cfg: FactoryConfig, id: ProviderId, stage: StageId
 export function providerArgs(cfg: FactoryConfig, id: ProviderId, model: string | null, resume: boolean): string[] {
   const m = model ? ['--model', model] : []
   if (id === 'claude') return [...m, '--permission-mode', cfg.agent.permissionMode, ...(resume ? ['--continue'] : [])]
-  if (id === 'codex') return [...(resume ? ['resume', '--last'] : []), ...m, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
+  const codexPerms = cfg.providers.codex.approvals === 'bypass' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
+  if (id === 'codex') return [...(resume ? ['resume', '--last'] : []), ...m, ...codexPerms]
   return [...m, ...(resume ? ['--resume'] : [])]
 }
 

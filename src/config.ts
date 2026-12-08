@@ -91,8 +91,12 @@ export interface FactoryConfig {
   providers: {
     order: ('claude' | 'codex' | 'cursor')[]
     switchAtPct: number
-    /** command 'auto' = the Codex CLI Orca manages. model '' = the provider's default. */
-    codex: { command: string; model: string }
+    /**
+     * command 'auto' = the Codex CLI Orca manages. model '' = the provider's default.
+     * approvals 'ask' = Codex asks before commands (each one waits in the decision panel);
+     * 'bypass' = no prompts and no sandbox (fully automatic; nothing vets its commands).
+     */
+    codex: { command: string; model: string; approvals?: 'ask' | 'bypass' }
     cursor: { command: string; model: string }
   }
   review: {
@@ -160,7 +164,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     providers: {
       order: ['claude', 'codex', 'cursor'],
       switchAtPct: 80,
-      codex: { command: 'auto', model: '' },
+      codex: { command: 'auto', model: '', approvals: 'ask' },
       cursor: { command: 'cursor-agent', model: '' }
     },
     review: { adversary: 'auto', adversaryModels: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5'], copilot: true, copilotWaitMs: 10 * 60_000 },
@@ -201,6 +205,7 @@ export function validateConfig(cfg: FactoryConfig): void {
   }
   if (cfg.agent.autoCompactPct < 10 || cfg.agent.autoCompactPct > 95) problems.push('agent.autoCompactPct must be 10..95')
   if (!Number.isInteger(cfg.supervisor.maxAgents) || cfg.supervisor.maxAgents < 1) problems.push('supervisor.maxAgents must be a positive integer')
+  if (!['ask', 'bypass', undefined].includes(cfg.providers.codex.approvals)) problems.push('providers.codex.approvals must be ask or bypass')
   if (!['auto', 'codex', 'claude'].includes(cfg.review.adversary)) problems.push('review.adversary must be auto, codex or claude')
   if (!cfg.providers.order.length || cfg.providers.order.some((p) => !['claude', 'codex', 'cursor'].includes(p))) problems.push('providers.order must list claude, codex and/or cursor')
   if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)

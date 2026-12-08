@@ -67,6 +67,11 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   assert.deepEqual(providerArgs(cfg, 'codex', null, false), ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'])
   assert.deepEqual(providerArgs(cfg, 'codex', 'g', true), ['resume', '--last', '--model', 'g', '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'])
   assert.deepEqual(providerArgs(cfg, 'cursor', 'c', true), ['--model', 'c', '--resume'])
+  const bypass = { ...cfg, providers: { ...cfg.providers, codex: { ...cfg.providers.codex, approvals: 'bypass' as const } } }
+  assert.deepEqual(providerArgs(bypass, 'codex', null, true), ['resume', '--last', '--dangerously-bypass-approvals-and-sandbox'])
+  const badApprovals = defaultConfig('/h')
+  badApprovals.providers.codex.approvals = 'yolo' as never
+  assert.throws(() => validateConfig(badApprovals), /providers.codex.approvals/)
   assert.deepEqual(providerArgs(cfg, 'cursor', null, false), [])
 
   assert.equal(providerPrompt('claude', 'SRI-1', 'qa', '/f', false), '/sf-stage SRI-1 qa')
