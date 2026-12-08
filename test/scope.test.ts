@@ -82,6 +82,9 @@ test('folder-trust prompt: Enter only on "Yes", otherwise move down; supervisor 
   assert.equal(trustKey('❯ 1. Yes, I trust this folder\n  2. No, exit'), '\r')
   assert.equal(trustKey('Yes, I trust this folder (no cursor drawn)'), '\x1b[B')
   assert.equal(trustKey('normal screen'), null)
+  // Codex's variant
+  assert.equal(trustKey('  Trust this folder?\n› 1. Trust and continue\n  2. Back to Agent Command Center'), '\r')
+  assert.equal(trustKey('  Trust this folder?\n  1. Trust and continue\n› 2. Back to Agent Command Center'), '\x1b[B')
 
   const d = seeded()
   const scope = startScoping(d, 'p1')

@@ -73,8 +73,8 @@ export function decide(rec: TicketRecord, obs: Observation, cfg: FactoryConfig, 
   return status === rec.status ? [] : [{ kind: 'status', status }]
 }
 
-/** Claude's one-time folder-trust prompt; the factory created this worktree, so it accepts it. */
-export const TRUST_PROMPT = /Yes, I trust this folder/
+/** Claude's and Codex's one-time folder-trust prompts; the factory created this worktree, so it accepts them. */
+export const TRUST_PROMPT = /Yes, I trust this folder|Trust and continue/
 
 /**
  * What to press on Claude's folder-trust prompt: Enter only while "Yes, I trust this folder" is
@@ -83,7 +83,8 @@ export const TRUST_PROMPT = /Yes, I trust this folder/
  */
 export function trustKey(screen: string): '\r' | '\x1b[B' | null {
   if (!TRUST_PROMPT.test(screen)) return null
-  const selected = screen.split('\n').find((l) => /^\s*❯/.test(l)) ?? ''
+  // Claude marks the selected option with ❯, Codex with ›.
+  const selected = screen.split('\n').find((l) => /^\s*[❯›]/.test(l)) ?? ''
   return TRUST_PROMPT.test(selected) ? '\r' : '\x1b[B'
 }
 
