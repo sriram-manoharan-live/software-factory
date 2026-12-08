@@ -31,6 +31,12 @@ Combo testing (sf combo): several features merged onto main in one workspace, te
 Tickets run on **Claude Code** by default, with **Codex** and **Cursor** as fallbacks
 (`providers.order`, default `claude → codex → cursor`).
 
+- A provider must also be **signed in**. Codex is checked with `codex login status`, using Orca's
+  managed sign-in (`CODEX_HOME`), which agents also launch with. If a ticket's provider becomes
+  signed out or uninstalled, the supervisor moves the ticket to the next provider mid-stage.
+- `providers.codex.approvals`: with `ask` (the default), Codex asks before running commands, and
+  each request waits in the decision panel. With `bypass`, it runs with
+  `--dangerously-bypass-approvals-and-sandbox`: fully automatic, but nothing vets its commands.
 - At every stage boundary the conductor picks the first provider that is **installed**, under
   `providers.switchAtPct` (80%) of its usage limits as Orca reports them, and **not rate-limited**.
   If it's the same provider, the conversation continues. If it's a different one, a fresh session
