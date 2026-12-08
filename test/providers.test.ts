@@ -42,6 +42,8 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   const s = state()
   assert.equal(unavailableReason(cfg, 'claude', s, 0), null)
   assert.equal(unavailableReason(cfg, 'cursor', s, 0), 'not installed')
+  assert.equal(unavailableReason(cfg, 'codex', state({ signedIn: { codex: false } }), 0), 'not signed in')
+  assert.equal(chooseProvider(cfg, state({ signedIn: { codex: false }, usage: { ...s.usage, claude: { pct: 90, resetsAt: null } } }), 'claude', 0), 'claude', 'never fail over to a signed-out CLI')
   assert.equal(unavailableReason(cfg, 'claude', state({ usage: { ...s.usage, claude: { pct: 81, resetsAt: null } } }), 0), 'usage 81% ≥ 80%')
   assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 50), 'rate limited')
   assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 150), null, 'limit lifted')
@@ -92,6 +94,12 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   assert.deepEqual(ps.limitedUntil, { claude: 77 })
   d.store.putDoc('supervisor', {})
   assert.deepEqual(providerState(d).limitedUntil, {})
+  // codex sign-in comes from its own CLI (`codex login status`)
+  d.world.installed.add('codex')
+  const cx2 = { ...d, cfg: { ...d.cfg, providers: { ...d.cfg.providers, codex: { command: 'codex', model: '' } } } }
+  assert.deepEqual(providerState(cx2).signedIn, { codex: false })
+  d.world.loggedIn.add('codex')
+  assert.deepEqual(providerState(cx2).signedIn, { codex: true })
 
   const bad = defaultConfig('/h')
   bad.providers.order = ['gemini' as never]
@@ -223,6 +231,46 @@ test('supervisor: a rate-limited Claude agent moves to Codex at once; pauses onl
   // an old status without provider limits is tolerated
   d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor')!, providerLimits: undefined })
   assert.deepEqual(superviseTick(d, { now: () => 6000, readRateLimit: () => null, providers: () => state(), pidAlive: () => true }).status.providerLimits, {})
+})
+
+test('supervisor: a ticket on a signed-out provider moves back; an ended agent loop restarts', async () => {
+  const { agentLoopEnded } = await import('../src/supervisor.ts')
+  assert.equal(agentLoopEnded('SRI-1: agent exited after 9 launches\nme@mac sri-1 %\nme@mac sri-1 %'), true)
+  assert.equal(agentLoopEnded('SRI-1: agent exited after 1 launch\nSRI-1: launching Claude Code'), false, 'relaunched since')
+  assert.equal(agentLoopEnded('working'), false)
+
+  const d = seeded()
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } }, conductorBeat: 1000, launch: { provider: 'codex', model: '', resume: false, seq: 4 } }))
+  d.world.terminals[rec.conductorTerminal!].screen = 'running'
+  const signedOut = () => state({ signedIn: { codex: false } })
+  let r = superviseTick(d, { now: () => 2000, readRateLimit: () => null, readApiError: () => null, providers: signedOut, pidAlive: () => true })
+  const sw = r.events.find((e) => e.kind === 'switched-provider')!
+  assert.match(sw.message, /Codex is not signed in; continuing on Claude Code/)
+  let t = d.store.getTicket('SRI-1')!
+  assert.deepEqual([t.launch!.provider, t.launch!.seq], ['claude', 5])
+  assert.match(t.pendingPrompt!, /taking over/)
+  assert.equal(t.history!.at(-1)!.note, 'codex not signed in → claude')
+  assert.deepEqual(d.world.sentTo(rec.agentTerminal!).slice(-2), ['\x03', '\x03'])
+  // no stage yet: switches without a hand-off prompt; nowhere to go: stays
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: null, launch: { ...x.launch!, provider: 'codex' } }))
+  superviseTick(d, { now: () => 2500, readRateLimit: () => null, readApiError: () => null, providers: signedOut, pidAlive: () => true })
+  t = d.store.getTicket('SRI-1')!
+  assert.deepEqual([t.launch!.provider, t.launch!.model, t.pendingPrompt], ['claude', '', null])
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, launch: { ...x.launch!, provider: 'codex' } }))
+  r = superviseTick(d, { now: () => 2600, readRateLimit: () => null, readApiError: () => null, providers: () => state({ installed: { codex: true }, signedIn: { codex: false } }), pidAlive: () => true })
+  assert.ok(!r.events.some((e) => e.kind === 'switched-provider'))
+  // an uninstalled provider moves to Codex (no configured model) while Claude is rate limited
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: 'implement', launch: { ...x.launch!, provider: 'cursor' } }))
+  superviseTick(d, { now: () => 2700, readRateLimit: () => null, readApiError: () => null, providers: () => state({ limitedUntil: { claude: 9999 } }), pidAlive: () => true })
+  t = d.store.getTicket('SRI-1')!
+  assert.deepEqual([t.launch!.provider, t.launch!.model], ['codex', ''])
+  // the agent loop gave up: its pane is closed and the ticket started again
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, launch: { ...x.launch!, provider: 'claude' } }))
+  d.world.terminals[rec.agentTerminal!].screen = 'SRI-1: agent exited after 9 launches\nme@mac sri-1 %'
+  r = superviseTick(d, { now: () => 3000, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  assert.ok(r.events.some((e) => e.kind === 'restarted-agent' && /agent loop had ended/.test(e.message)))
+  assert.notEqual(d.store.getTicket('SRI-1')!.agentTerminal, rec.agentTerminal)
 })
 
 test('agent loop launches Codex with its CLI; links; web pane; sidebar names', async () => {

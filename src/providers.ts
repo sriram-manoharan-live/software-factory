@@ -51,11 +51,14 @@ export interface ProviderState {
   usage: Record<ProviderId, ProviderUsage>
   /** Providers that hit a rate limit, and when it lifts. */
   limitedUntil: Partial<Record<ProviderId, number>>
+  /** false when the CLI is installed but not signed in (it would sit on a login screen). */
+  signedIn?: Partial<Record<ProviderId, boolean>>
 }
 
 /** Why a provider cannot take new work right now, or null if it can. Pure. */
 export function unavailableReason(cfg: FactoryConfig, id: ProviderId, s: ProviderState, now: number): string | null {
   if (!s.installed[id]) return 'not installed'
+  if (s.signedIn?.[id] === false) return 'not signed in'
   const until = s.limitedUntil[id]
   if (until !== undefined && until > now) return 'rate limited'
   const pct = s.usage[id].pct
@@ -103,7 +106,13 @@ export function providerPrompt(id: ProviderId, ticket: string, stage: StageId, f
 /** Live provider state: installed CLIs, Orca's usage numbers, and rate limits the supervisor saw. */
 export function providerState(d: Pick<Deps, 'cfg' | 'run' | 'orca' | 'store'>): ProviderState {
   const installed: Partial<Record<ProviderId, boolean>> = {}
-  for (const id of d.cfg.providers.order) installed[id] = providerCommand(d.cfg, id, d.run) !== null
+  const signedIn: Partial<Record<ProviderId, boolean>> = {}
+  for (const id of d.cfg.providers.order) {
+    const cmd = providerCommand(d.cfg, id, d.run)
+    installed[id] = cmd !== null
+    // Codex's own CLI is the ground truth: an Orca-managed account does not sign in a plain `codex`.
+    if (cmd && id === 'codex') signedIn[id] = d.run(cmd, ['login', 'status']).code === 0
+  }
   const limits = d.store.getDoc<{ providerLimits?: Partial<Record<ProviderId, number>> }>('supervisor')?.providerLimits ?? {}
-  return { installed, usage: usageFromRateLimits(d.orca.rateLimits()), limitedUntil: limits }
+  return { installed, signedIn, usage: usageFromRateLimits(d.orca.rateLimits()), limitedUntil: limits }
 }

@@ -103,6 +103,13 @@ export function isPaused(d: Deps, now: number): boolean {
 }
 
 /** The conductor process in its pane has ended (normal exit, crash, or shell prompt back). */
+/** `sf agent` printed its exit line and the pane is back at a shell prompt. Pure. */
+export function agentLoopEnded(screen: string): boolean {
+  const lines = screen.split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  const at = lines.findLastIndex((l) => /agent exited after \d+ launch/.test(l))
+  return at >= 0 && lines.slice(at + 1).every((l) => /[%$#]\s*$/.test(l))
+}
+
 export const CONDUCTOR_ENDED = /(conductor for \S+ exited|^sf: |[%$#]\s*$)/
 
 export interface TickOptions {
@@ -253,6 +260,35 @@ function repair(
     ev({ kind: 'restarted-agent', ...base, message: `${id}: agent pane was gone; restarted (conversation continues)` })
     return cooldownUntil
   }
+  // 1c. The ticket runs on a provider that cannot work at all (signed out, uninstalled): move it to
+  // one that can, mid-stage, with a hand-off prompt. Ctrl-C twice leaves a CLI's login screen too.
+  const provider = t.launch?.provider ?? 'claude'
+  const onProvider = provider
+  const blocked = unavailableReason(d.cfg, onProvider, live(), now)
+  if (blocked === 'not signed in' || blocked === 'not installed') {
+    const alt = chooseProvider(d.cfg, live(), onProvider, now)
+    if (alt !== onProvider) {
+      const stage = t.stage
+      const model = stage ? (providerModel(d.cfg, alt, stage, t) ?? '') : ''
+      d.store.updateTicket(id, (r) =>
+        withHistory(
+          { ...r, launch: { provider: alt, model, resume: false, seq: (r.launch as LaunchSpec).seq + 1 }, pendingPrompt: stage ? providerPrompt(alt, id, stage, d.factoryRoot, true) : null },
+          { at: now, stage: stage ?? null, event: 'switch', provider: alt, model: model || undefined, note: `${onProvider} ${blocked} → ${alt}` }
+        )
+      )
+      d.orca.send(t.agentTerminal as string, '\x03', false)
+      d.orca.send(t.agentTerminal as string, '\x03', false)
+      ev({ kind: 'switched-provider', ...base, message: `${id}: ${PROVIDER_LABEL[onProvider]} is ${blocked}; continuing on ${PROVIDER_LABEL[alt]}` })
+      return cooldownUntil
+    }
+  }
+  // 1b. The agent loop gave up (its CLI kept exiting, e.g. on a login screen): start it again.
+  if (agentLoopEnded(d.orca.screen(t.agentTerminal as string))) {
+    d.orca.closeTerminal(t.agentTerminal as string)
+    startTicket(d, id, { force: true })
+    ev({ kind: 'restarted-agent', ...base, message: `${id}: agent loop had ended; restarted` })
+    return cooldownUntil
+  }
   // 2. Conductor stalled or ended: run it again.
   const stale = now - (t.conductorBeat ?? now) > d.cfg.supervisor.conductorStaleMs
   // A conductor whose process is alive is running, whatever its pane shows (never type a second
@@ -265,7 +301,6 @@ function repair(
   }
   // 3. Rate limit (read from Claude's transcript): move the ticket to another provider now, or, when
   // none can take it, pause everything until the limit resets and then nudge the agent on.
-  const provider = t.launch?.provider ?? 'claude'
   const hit = t.worktreePath && provider === 'claude' ? readRateLimit(t.worktreePath) : null
   if (hit) {
     // The reset time is relative to when the limit was hit: once it has passed, the same message

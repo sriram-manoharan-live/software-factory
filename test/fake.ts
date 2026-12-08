@@ -46,6 +46,8 @@ export class World {
   ghRepos = new Set<string>()
   /** CLIs `which` finds (agent providers). */
   installed = new Set<string>(['claude'])
+  /** Provider CLIs whose `login status` succeeds. */
+  loggedIn = new Set<string>()
   account: Record<string, unknown> = { codex: { accounts: [], systemDefault: { hasAuth: false } }, rateLimits: { claude: { session: { usedPercent: 10, resetsAt: 9_000_000 }, weekly: { usedPercent: 5, resetsAt: 99_000_000 } } } }
   gitRemotes: Record<string, string> = {}
   calls: Call[] = []
@@ -101,6 +103,7 @@ export class World {
     if (cmd === 'gh') return this.gh(args)
     if (cmd === 'git') return this.git(args, opts)
     if (cmd === 'which') return this.installed.has(args[0]) ? { code: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' }
+    if (args.join(' ') === 'login status') return this.loggedIn.has(cmd) ? { code: 0, stdout: 'Logged in', stderr: '' } : { code: 1, stdout: 'Not logged in', stderr: '' }
     return { code: 127, stdout: '', stderr: `${cmd}: not found` }
   }
 
