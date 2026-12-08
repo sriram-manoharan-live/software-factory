@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentReady, conduct, conductTick, decide, describe, enterStage, pendingInput, resumeInterrupted, waitFor } from '../src/conductor.ts'
+import { agentReady, conduct, conductTick, decide, describe, enterStage, pendingInput, resumeInterrupted, submitPrompt, waitFor } from '../src/conductor.ts'
 import { agentLoop, initialLaunch } from '../src/agent.ts'
 import { providerArgs } from '../src/providers.ts'
 import { actOnTicket, autoCloseTicket, bootstrapProject, branchFor, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, sfCommand, shq, startReady, startTicket, syncSidebar, ticketStatus, workspacePushed } from '../src/factory.ts'
@@ -525,6 +525,22 @@ test('conductor: unsent prompt gets a second Enter; relaunch waits are bounded',
   assert.equal(pendingInput(screen), '/sf-stage SRI-1 plan')
   assert.equal(pendingInput(['─'.repeat(40), '❯ ', '─'.repeat(40)].join('\n')), '')
   assert.equal(pendingInput('no box'), '')
+  // Codex: the last › line and its wrapped continuation; its placeholder once submitted
+  const codex = ['• Working', '› Read and follow /f/skills/sf-stage/SKILL.md to run stage "plan" of ticket SRI-1; where it', '  names a Claude command do that review yourself.', '', '  GPT-6 default · ~/w']
+  assert.equal(pendingInput(codex.join('\n')), 'Read and follow /f/skills/sf-stage/SKILL.md to run stage "plan" of ticket SRI-1; where it names a Claude command do that review yourself.')
+  assert.equal(pendingInput(['› only line', '  wrapped tail'].join('\n')), 'only line wrapped tail')
+  const cd = seeded()
+  const cterm = cd.orca.createTerminal('path:/x', 'c', 'codex', true)
+  const long = 'Read and follow /f/skills/sf-stage/SKILL.md to run stage "plan" of ticket SRI-1; where it names a Claude command do that review yourself. Report it with `sf stage SRI-1 plan done`.'
+  cd.world.onSend = (_h, text) => {
+    if (text === long) cd.world.terminals[cterm].screen = ['› Read and follow /f/skills/sf-stage/SKILL.md to run stage "plan" of ticket SRI-1; where it', '  names a Claude command do that review yourself. Report it with sf stage SRI-1 plan done.', ''].join('\n')
+  }
+  submitPrompt(cd, cterm, long, () => {})
+  assert.deepEqual(cd.world.sentTo(cterm).slice(-2), [long, '\r'], 'Codex gets its second Enter')
+  cd.world.onSend = null
+  cd.world.terminals[cterm].screen = '› Ask Codex to do anything'
+  submitPrompt(cd, cterm, long, () => {})
+  assert.equal(cd.world.sentTo(cterm).at(-1), long, 'already submitted: no extra Enter')
   let slept = 0
   assert.equal(waitFor(() => false, 1000, (ms) => (slept += ms)), false)
   assert.equal(slept, 1000)

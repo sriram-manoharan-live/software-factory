@@ -112,24 +112,37 @@ export function agentReady(d: Deps, terminal: string): boolean {
   return d.orca.waitIdle(terminal, 5000)
 }
 
-/** Text still sitting unsent in Claude's input box (between the last two horizontal rules). */
+/**
+ * Text still sitting unsent in the agent's input box: Claude's sits between the last two
+ * horizontal rules; Codex's is the last `›` line plus its wrapped continuation lines.
+ */
 export function pendingInput(screen: string): string {
   const lines = screen.split('\n')
   const rules = lines.flatMap((l, i) => (/^\s*─{10,}/.test(l) ? [i] : []))
-  if (rules.length < 2) return ''
-  const [a, b] = rules.slice(-2)
-  return lines
-    .slice(a + 1, b)
-    .join(' ')
-    .replace(/^\s*❯\s?/, '')
-    .trim()
+  if (rules.length >= 2) {
+    const [a, b] = rules.slice(-2)
+    return lines
+      .slice(a + 1, b)
+      .join(' ')
+      .replace(/^\s*❯\s?/, '')
+      .trim()
+  }
+  const at = lines.findLastIndex((l) => /^\s*›\s/.test(l))
+  if (at < 0) return ''
+  const rest = lines.slice(at + 1)
+  const end = rest.findIndex((l) => !/^\s{2,}\S/.test(l))
+  return [lines[at].replace(/^\s*›\s?/, ''), ...rest.slice(0, end < 0 ? rest.length : end)].map((l) => l.trim()).join(' ').trim()
 }
+
+const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
 /** Type a prompt into the agent; if it is still sitting in the input box a moment later, press Enter again. */
 export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: number) => void): void {
   d.orca.send(term, text)
   sleep(3000)
-  if (pendingInput(d.orca.screen(term)).includes(text)) d.orca.send(term, '\r', false)
+  // Wrapping changes spacing (and Codex drops backticks), so compare a squashed prefix.
+  const head = squash(text).replace(/`/g, '').slice(0, 60)
+  if (squash(pendingInput(d.orca.screen(term))).replace(/`/g, '').includes(head)) d.orca.send(term, '\r', false)
 }
 
 /**
