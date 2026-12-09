@@ -617,3 +617,19 @@ test('question debounce: brief idle blips stay running, a settled idle turn goes
   assert.equal(resumeInterrupted(d, 'SRI-1', { sleep: () => {} }), null)
   assert.equal(w.sentTo(rec.agentTerminal!).length, 0)
 })
+
+test('conductor: a relaunched agent Orca has not seen yet moves on once it reported the stage and is idle', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  d.world.agents = []
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'advisor', stageDoneThisTurn: true, stages: { advisor: { status: 'done' } } }))
+  const r = conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {}, providers: () => ({ installed: { claude: true }, usage: { claude: { pct: 1, resetsAt: null }, codex: { pct: null, resetsAt: null }, cursor: { pct: null, resetsAt: null } }, limitedUntil: {} }) })
+  assert.ok(r.actions.some((a) => a.kind === 'start-stage' && a.stage === 'simplify'), 'next stage started')
+  // not reported: an unseen agent is not assumed done
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'simplify', stageDoneThisTurn: false, stages: { ...t.stages, simplify: { status: 'running' } } }))
+  const r2 = conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  assert.ok(!r2.actions.some((a) => a.kind === 'start-stage'))
+  assert.equal(d.store.getTicket('SRI-1')!.agentState, null)
+  assert.ok(rec.agentTerminal)
+})

@@ -207,8 +207,12 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const background = rec.worktreePath ? (opts.readBackground ?? backgroundTasksForCwd)(rec.worktreePath) : []
   const seen = turnSeen || agent?.state === 'working' || agent?.state === 'blocked' || agent?.state === 'waiting'
   const now = d.store.now()
-  const doneAt = agent?.state === 'done' ? (rec.agentDoneAt ?? now) : null
-  const obs: Observation = { agent: agent?.state ?? null, contextTokens: tokens, turnSeen: seen, backgroundPending: background.length > 0, doneForMs: doneAt === null ? 0 : now - doneAt }
+  // A relaunched agent (e.g. a resumed Codex session) reports nothing to Orca until its next turn.
+  // When it has already reported the stage done, an idle pane is enough to move on.
+  const reported = Boolean(rec.stage && rec.stages[rec.stage]?.status === 'done' && rec.stageDoneThisTurn)
+  const state = agent?.state ?? (reported && d.orca.waitIdle(term, 2000) ? 'done' : null)
+  const doneAt = state === 'done' ? (rec.agentDoneAt ?? now) : null
+  const obs: Observation = { agent: state, contextTokens: tokens, turnSeen: seen, backgroundPending: background.length > 0, doneForMs: doneAt === null ? 0 : now - doneAt }
   // A prompt queued by the supervisor for a freshly relaunched agent goes in once it is ready.
   if (rec.pendingPrompt && agent?.state !== 'working' && agentReady(d, term)) {
     submitPrompt(d, term, rec.pendingPrompt, sleep)
