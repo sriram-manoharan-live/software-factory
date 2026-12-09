@@ -9,7 +9,8 @@ import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } fro
 import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
-import { ACTIVE, projectView, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
+import { ACTIVE, projectView, reportStage, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
+import { mergePr } from './prflow.ts'
 import { chooseProvider, fallbackAvailable, PROVIDER_LABEL, providerModel, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
 import { advance } from './projectrun.ts'
 import { withHistory } from './question.ts'
@@ -350,14 +351,29 @@ function repair(
     const used = t.retries?.[t.stage] ?? 0
     if (used < d.cfg.supervisor.maxRetries) {
       const stage = t.stage
+      let note = run.note
+      // Merging is the factory's own step: try it again directly first (the PR may be mergeable,
+      // or merged already, now); only a merge that still fails goes to the agent to fix.
+      if (stage === 'merge') {
+        try {
+          const m = mergePr(d, id, sleepMs)
+          reportStage(d, id, 'merge', 'done', m.already ? `PR already merged: ${m.url}` : `merged into ${d.cfg.github.baseBranch}: ${m.url}`)
+          ev({ kind: 'retry', ...base, message: `${id}: merge retried by the factory and succeeded` })
+          return cooldownUntil
+        } catch (e) {
+          note = (e as Error).message
+        }
+      }
       const rec = d.store.updateTicket(id, (r) => ({
-        ...withHistory(r, { at: now, stage, event: 'retry', note: run.note }),
+        ...withHistory(r, { at: now, stage, event: 'retry', note }),
         status: 'running',
         stageDoneThisTurn: false,
         retries: { ...r.retries, [stage]: used + 1 },
         stages: { ...r.stages, [stage]: { ...run, status: 'running' } }
       }))
-      d.orca.send(t.agentTerminal as string, `${providerPrompt(provider, id, stage, d.factoryRoot, false)} (retry ${used + 1}/${d.cfg.supervisor.maxRetries}; it failed with: ${run.note ?? 'no note'}. Diagnose the cause, fix it, then report the stage.)`)
+      d.orca.send(t.agentTerminal as string, `${providerPrompt(provider, id, stage, d.factoryRoot, false)} (retry ${used + 1}/${d.cfg.supervisor.maxRetries}; it failed with: ${note ?? 'no note'}. Diagnose the cause, fix it, then report the stage.)`)
+      // Codex keeps a long pasted prompt in its input box until a second Enter.
+      if (provider !== 'claude') d.orca.send(t.agentTerminal as string, '\r', false)
       syncSidebar(d, rec)
       ev({ kind: 'retry', ...base, message: `${id}: retrying ${stageDef(stage).label} (${used + 1}/${d.cfg.supervisor.maxRetries})` })
     } else if (used === d.cfg.supervisor.maxRetries) {
