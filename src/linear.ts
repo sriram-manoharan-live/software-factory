@@ -1,7 +1,7 @@
 // Linear adapter. Issue work goes through `orca linear` (already signed in through Orca);
 // project listing with status and project creation use Linear GraphQL with the API key in
 // <home>/linear.key, because the Orca CLI has no project-create command.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { FactoryConfig } from './config.ts'
 import { runJson, type Runner } from './exec.ts'
 
@@ -77,23 +77,72 @@ export class Linear {
    * another process's writes (the planner) show up when the entry expires.
    */
   static readonly RELATIONS_TTL_MS = 5 * 60_000
-  private readonly relCache = new Map<string, { at: number; value: Relation[] }>()
   /**
    * Issues are read for every ticket on every supervisor tick; Linear allows 2500 requests an
    * hour, so they are cached for the same window. Local writes invalidate.
    */
   static readonly ISSUE_TTL_MS = 5 * 60_000
-  private readonly issueCache = new Map<string, { at: number; value: LinearIssue }>()
-  constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now) {
+  /** A slow Linear read is abandoned after this long (the last known value is used instead). */
+  static readonly READ_TIMEOUT_MS = 30_000
+  /**
+   * Issue and relation reads, keyed `issue:<id>` / `rel:<id>`. When Linear fails or is slow, the
+   * last known value is served, so one bad call never stalls a supervisor tick. Saved to
+   * `cacheFile` when given, so a restarted supervisor starts warm.
+   */
+  private readonly cache: Map<string, { at: number; value: unknown }>
+  private readonly cacheFile: string | null
+  constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now, cacheFile: string | null = null) {
     this.cfg = cfg
     this.run = run
     this.fetcher = fetcher
     this.now = now
+    this.cacheFile = cacheFile
+    let saved: Record<string, { at: number; value: unknown }> = {}
+    try {
+      if (cacheFile && existsSync(cacheFile)) saved = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    } catch {
+      // a damaged cache file is ignored; it is rewritten on the next read
+    }
+    this.cache = new Map(Object.entries(saved))
   }
 
-  private orca<T>(args: string[], input?: string): T {
+  private cached<T>(key: string, ttlMs: number, read: () => T): T {
+    const hit = this.cache.get(key)
+    if (hit && this.now() - hit.at < ttlMs) return hit.value as T
+    let value: T
+    try {
+      value = read()
+    } catch (e) {
+      if (hit) return hit.value as T
+      throw e
+    }
+    this.cache.set(key, { at: this.now(), value })
+    this.save()
+    return value
+  }
+
+  /** Expire entries after a local write; they stay as a fallback if the next read fails. */
+  private expire(...keys: string[]): void {
+    for (const k of keys) {
+      const hit = this.cache.get(k)
+      if (hit) hit.at = -Infinity
+    }
+  }
+
+  private save(): void {
+    if (!this.cacheFile) return
+    try {
+      writeFileSync(`${this.cacheFile}.tmp`, JSON.stringify(Object.fromEntries(this.cache)))
+      renameSync(`${this.cacheFile}.tmp`, this.cacheFile)
+    } catch {
+      // the cache is an optimisation; a failed save only costs a cold start
+    }
+  }
+
+  private orca<T>(args: string[], input?: string, timeoutMs?: number): T {
     const ws = this.cfg.linear.workspaceId ? ['--workspace', this.cfg.linear.workspaceId] : []
-    return runJson<T>(this.run, this.cfg.orca.bin, ['linear', ...args, ...ws, '--json'], input === undefined ? undefined : { input })
+    const opts = input === undefined ? (timeoutMs ? { timeoutMs } : undefined) : { input }
+    return runJson<T>(this.run, this.cfg.orca.bin, ['linear', ...args, ...ws, '--json'], opts)
   }
 
   apiKey(): string | null {
@@ -185,20 +234,14 @@ export class Linear {
   }
 
   getIssue(identifier: string): LinearIssue {
-    const hit = this.issueCache.get(identifier)
-    if (hit && this.now() - hit.at < Linear.ISSUE_TTL_MS) return hit.value
-    const value = toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier]).issue)
-    this.issueCache.set(identifier, { at: this.now(), value })
-    return value
+    return this.cached(`issue:${identifier}`, Linear.ISSUE_TTL_MS, () => toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier], undefined, Linear.READ_TIMEOUT_MS).issue))
   }
 
   relations(identifier: string): Relation[] {
-    const hit = this.relCache.get(identifier)
-    if (hit && this.now() - hit.at < Linear.RELATIONS_TTL_MS) return hit.value
-    const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'])
-    const value = r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
-    this.relCache.set(identifier, { at: this.now(), value })
-    return value
+    return this.cached(`rel:${identifier}`, Linear.RELATIONS_TTL_MS, () => {
+      const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'], undefined, Linear.READ_TIMEOUT_MS)
+      return r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
+    })
   }
 
   /** Identifiers that block `identifier`. */
@@ -221,18 +264,17 @@ export class Linear {
 
   setProject(identifier: string, projectId: string): void {
     this.orca(['save-issue', identifier, '--project', projectId])
-    this.issueCache.delete(identifier)
+    this.expire(`issue:${identifier}`)
   }
 
   addBlockedBy(identifier: string, blocker: string): void {
     this.orca(['relation', 'add', identifier, '--related', blocker, '--type', 'blocked-by'])
-    this.relCache.delete(identifier)
-    this.relCache.delete(blocker)
+    this.expire(`rel:${identifier}`, `rel:${blocker}`)
   }
 
   setState(identifier: string, state: string): void {
     this.orca(['status', 'set', identifier, '--to', state])
-    this.issueCache.delete(identifier)
+    this.expire(`issue:${identifier}`)
   }
 
   comment(identifier: string, body: string): void {

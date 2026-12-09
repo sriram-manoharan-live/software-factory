@@ -124,6 +124,27 @@ test('linear: CLI-backed issue operations', () => {
   clock = Linear.ISSUE_TTL_MS
   timed.getIssue('SRI-1')
   assert.equal(issueCalls(), n + 3)
+  // Linear failing or slow: the last known value is served; with nothing cached the error surfaces
+  clock = 2 * Linear.ISSUE_TTL_MS
+  w.fail = (c) => (c.args[0] === 'linear' && c.args[1] === 'issue' ? { code: 1, stdout: '', stderr: 'error:' } : null)
+  assert.equal(timed.getIssue('SRI-1').identifier, 'SRI-1', 'stale issue served')
+  assert.deepEqual(timed.blockedBy('SRI-1'), ['SRI-9'], 'stale relations served')
+  assert.throws(() => timed.getIssue('SRI-2'), /failed/)
+  assert.ok(w.calls.some((c) => c.args.includes('SRI-1') && c.opts?.timeoutMs === Linear.READ_TIMEOUT_MS), 'reads time out')
+  w.fail = null
+  // saved to disk so a new process starts warm; a damaged or unwritable file is ignored
+  const dir = tmp()
+  const file = join(dir, 'linear-cache.json')
+  const saver = new Linear(d.cfg, d.run, undefined, () => 0, file)
+  saver.getIssue('SRI-1')
+  const before2 = issueCalls()
+  assert.equal(new Linear(d.cfg, d.run, undefined, () => 1, file).getIssue('SRI-1').identifier, 'SRI-1')
+  assert.equal(issueCalls(), before2, 'warm from the saved cache')
+  writeFileSync(file, '{oops')
+  new Linear(d.cfg, d.run, undefined, () => 0, file).getIssue('SRI-1')
+  assert.equal(issueCalls(), before2 + 1, 'damaged cache ignored')
+  mkdirSync(join(dir, 'blocked'))
+  new Linear(d.cfg, d.run, undefined, () => 0, join(dir, 'blocked')).getIssue('SRI-1')
   d.linear.setState('SRI-1', 'In Progress')
   assert.equal(w.issues['SRI-1'].state.type, 'started')
   assert.throws(() => d.linear.setState('SRI-1', 'Nope'), /linear_invalid_state/)

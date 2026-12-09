@@ -15,7 +15,9 @@ import { Store } from '../src/state.ts'
 
 const cfg = loadConfig()
 const factoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const deps: Deps = { cfg, run: realRunner, store: new Store(cfg.home), linear: new Linear(cfg, realRunner), orca: new Orca(cfg, realRunner), factoryRoot }
+const store = new Store(cfg.home)
+const linear = new Linear(cfg, realRunner, undefined, undefined, join(store.root, 'linear-cache.json'))
+const deps: Deps = { cfg, run: realRunner, store, linear, orca: new Orca(cfg, realRunner), factoryRoot }
 const io = { out: (s: string) => process.stdout.write(s + '\n'), err: (s: string) => process.stderr.write(s + '\n'), env: process.env }
 
 const listen = (d: Deps, port: number) => {
