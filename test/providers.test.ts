@@ -425,10 +425,16 @@ test('keep-awake: held only while agents are active, released after', async () =
   d.cfg.supervisor.keepAwake = true
   startTicket(d, 'SRI-1')
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, keepAwake: fake, now: () => 1, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
-  assert.ok(logs.includes('keeping the Mac awake while agents work (caffeinate -i)'))
+  assert.ok(logs.includes('keeping the Mac awake while the factory has work (caffeinate -i)'))
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done' }))
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, keepAwake: fake, now: () => 2, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
-  assert.ok(logs.includes('no agents active; idle sleep allowed again'))
+  assert.ok(logs.includes('no agents active and no project running; idle sleep allowed again'))
+  // a running project keeps it held between stages, with no agent active
+  d.store.updateProject('p1', (p) => ({ ...p, run: { state: 'running' } as NonNullable<typeof p.run> }))
+  const held = logs.length
+  supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, keepAwake: fake, now: () => 2, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
+  assert.ok(logs.slice(held).includes('keeping the Mac awake while the factory has work (caffeinate -i)'))
+  d.store.updateProject('p1', (p) => ({ ...p, run: undefined }))
   d.cfg.supervisor.keepAwake = false
   const n = logs.length
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, now: () => 3, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })

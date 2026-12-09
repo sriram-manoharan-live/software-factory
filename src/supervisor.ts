@@ -413,8 +413,9 @@ export const realBackground: Background = (cmd, args) => {
 }
 
 /**
- * Keeps the machine from idle-sleeping while agents are active (a sleeping Mac freezes every
- * agent mid-stage). Released as soon as nothing is active; never prevents lid-close sleep.
+ * Keeps the machine from idle-sleeping while the factory has work (a sleeping Mac freezes every
+ * agent mid-stage and the supervisor between stages). Released when idle; never prevents
+ * lid-close sleep.
  */
 export class KeepAwake {
   private handle: { stop: () => void } | null = null
@@ -450,9 +451,12 @@ export function supervise(d: Deps, opts: SuperviseOptions): void {
   const awake = d.cfg.supervisor.keepAwake ? (opts.keepAwake ?? new KeepAwake()) : null
   for (let i = 0; opts.maxTicks === undefined || i < opts.maxTicks; i++) {
     const r = superviseTick(d, opts)
-    const change = awake?.update(r.status.active > 0)
-    if (change === 'held') opts.log('keeping the Mac awake while agents work (caffeinate -i)')
-    if (change === 'released') opts.log('no agents active; idle sleep allowed again')
+    // Between stages no agent is active, but the next stage still has to start: a running project
+    // run counts as work, or an idle-sleeping Mac freezes the supervisor before it starts them.
+    const working = r.status.active > 0 || d.store.listProjects().some((p) => p.run?.state === 'running')
+    const change = awake?.update(working)
+    if (change === 'held') opts.log('keeping the Mac awake while the factory has work (caffeinate -i)')
+    if (change === 'released') opts.log('no agents active and no project running; idle sleep allowed again')
     for (const e of r.events) opts.log(`${e.kind.padEnd(19)} ${e.message}`)
     if (i === 0 || r.events.length) opts.log(`agents ${r.status.active}/${r.status.maxAgents} · queue ${r.status.queue.length}${r.status.paused ? ` · PAUSED: ${r.status.pauseReason}` : ''}`)
     sleep(d.cfg.supervisor.tickMs)
