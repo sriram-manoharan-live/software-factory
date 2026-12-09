@@ -72,6 +72,14 @@ export function openPr(d: Deps, identifier: string): OpenedPr {
   return { url, number: pr.number, branch, created, autoMerge: armed ? 'github' : 'factory' }
 }
 
+/** Names of the PR's CI checks that failed (the factory's own status excluded). */
+export function failingChecks(d: Deps, repo: string, number: number): string[] {
+  const r = JSON.parse(must(d.run, 'gh', ['pr', 'view', String(number), '-R', repo, '--json', 'statusCheckRollup'])) as { statusCheckRollup?: { name?: string; context?: string; conclusion?: string | null; state?: string | null }[] }
+  return (r.statusCheckRollup ?? [])
+    .filter((c) => (c.name ?? c.context) !== STATUS_CONTEXT && ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED'].includes(String(c.conclusion ?? c.state)))
+    .map((c) => String(c.name ?? c.context))
+}
+
 /**
  * Merge the ticket's PR into main (squash, delete the branch), unless it is merged already.
  * Throws with the reason (e.g. conflicts) so the merge stage fails and is retried.
@@ -84,6 +92,9 @@ export function mergePr(d: Deps, identifier: string, sleep: (ms: number) => void
   let s = state()
   if (s.state === 'MERGED') return { url: rec.prUrl as string, already: true }
   if (s.state !== 'OPEN') throw new Error(`PR #${pr.number} is ${s.state.toLowerCase()}`)
+  // Never merge over a failing CI check (e.g. the repo's own secret scan); the stage fails and is retried.
+  const failing = failingChecks(d, repo, pr.number)
+  if (failing.length) throw new Error(`PR #${pr.number} has failing checks: ${failing.join(', ')}`)
   setStatus(d, repo, s.headRefOid, 'success', 'Pipeline passed: reviews, PR comments and QA')
   // GitHub auto-merge (if armed) fires on the green status; give it a moment before merging directly.
   for (let i = 0; i < 4 && s.state === 'OPEN' && d.cfg.github.autoMerge === 'github'; i++) {
@@ -95,6 +106,10 @@ export function mergePr(d: Deps, identifier: string, sleep: (ms: number) => void
     s = state()
     if (s.state !== 'MERGED') throw new Error(`could not merge PR #${pr.number}: ${(r.stderr || r.stdout).trim().slice(0, 300) || 'still open'}`)
   }
-  d.linear.comment(identifier, `✅ Merged into \`${d.cfg.github.baseBranch}\` by the Software Factory: ${rec.prUrl} (squash, branch deleted). Pipeline: ${Object.entries(rec.stages).filter(([, v]) => v?.status === 'done').map(([k]) => k).join(' → ')}.`)
+  try {
+    d.linear.comment(identifier, `✅ Merged into \`${d.cfg.github.baseBranch}\` by the Software Factory: ${rec.prUrl} (squash, branch deleted). Pipeline: ${Object.entries(rec.stages).filter(([, v]) => v?.status === 'done').map(([k]) => k).join(' → ')}.`)
+  } catch {
+    // The PR is merged; the Linear note is best effort (e.g. Linear's hourly API limit).
+  }
   return { url: rec.prUrl as string, already: false }
 }

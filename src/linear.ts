@@ -78,6 +78,12 @@ export class Linear {
    */
   static readonly RELATIONS_TTL_MS = 5 * 60_000
   private readonly relCache = new Map<string, { at: number; value: Relation[] }>()
+  /**
+   * Issues are read for every ticket on every supervisor tick; Linear allows 2500 requests an
+   * hour, so they are cached for the same window. Local writes invalidate.
+   */
+  static readonly ISSUE_TTL_MS = 5 * 60_000
+  private readonly issueCache = new Map<string, { at: number; value: LinearIssue }>()
   constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now) {
     this.cfg = cfg
     this.run = run
@@ -179,7 +185,11 @@ export class Linear {
   }
 
   getIssue(identifier: string): LinearIssue {
-    return toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier]).issue)
+    const hit = this.issueCache.get(identifier)
+    if (hit && this.now() - hit.at < Linear.ISSUE_TTL_MS) return hit.value
+    const value = toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier]).issue)
+    this.issueCache.set(identifier, { at: this.now(), value })
+    return value
   }
 
   relations(identifier: string): Relation[] {
@@ -211,6 +221,7 @@ export class Linear {
 
   setProject(identifier: string, projectId: string): void {
     this.orca(['save-issue', identifier, '--project', projectId])
+    this.issueCache.delete(identifier)
   }
 
   addBlockedBy(identifier: string, blocker: string): void {
@@ -221,6 +232,7 @@ export class Linear {
 
   setState(identifier: string, state: string): void {
     this.orca(['status', 'set', identifier, '--to', state])
+    this.issueCache.delete(identifier)
   }
 
   comment(identifier: string, body: string): void {

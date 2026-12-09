@@ -12,7 +12,7 @@ const fail = (stderr = 'nope'): RunResult => ({ code: 1, stdout: '', stderr })
 
 /** A fake GitHub: one PR per branch, merges on request unless `conflict` is set. */
 function github(d: ReturnType<typeof makeDeps>) {
-  const gh = { prs: [] as { number: number; branch: string; state: string; url: string }[], statuses: [] as string[], conflict: false, autoMergeArmed: false, branch: 'sf/sri-1-scaffold', pushes: 0, viewFails: false }
+  const gh = { prs: [] as { number: number; branch: string; state: string; url: string }[], statuses: [] as string[], conflict: false, autoMergeArmed: false, branch: 'sf/sri-1-scaffold', pushes: 0, viewFails: false, checks: [] as { name?: string; context?: string; conclusion?: string | null; state?: string | null }[] }
   d.world.fail = (c: Call) => {
     const a = c.args
     if (c.cmd === 'git' && a[0] === 'rev-parse' && a[1] === '--abbrev-ref') return ok(`${gh.branch}\n`)
@@ -24,6 +24,7 @@ function github(d: ReturnType<typeof makeDeps>) {
       const pr = gh.prs.find((p) => p.branch === a[2])
       return pr ? ok(JSON.stringify(pr)) : fail('no pull requests found')
     }
+    if (a[0] === 'pr' && a[1] === 'view' && a.includes('statusCheckRollup')) return ok(JSON.stringify({ statusCheckRollup: gh.checks }))
     if (a[0] === 'pr' && a[1] === 'view') {
       if (gh.viewFails) return fail('boom')
       const pr = gh.prs.find((p) => String(p.number) === a[2])!
@@ -137,6 +138,22 @@ test('sf pr merge: green status, squash merge into main, Linear comment; idempot
   waits = 0
   mergePr(d, 'SRI-1', () => void waits++)
   assert.equal(waits, 4, 'falls back to merging itself')
+  // a failing CI check (the factory's own status aside) blocks the merge; pending/passing do not
+  d.cfg.github.autoMerge = 'factory'
+  gh.prs[0].state = 'OPEN'
+  gh.checks = [{ name: 'check', conclusion: 'SUCCESS' }, { name: 'gitleaks', conclusion: 'FAILURE' }, { context: STATUS_CONTEXT, state: 'FAILURE' }, { context: 'ci/legacy', state: 'ERROR' }, { name: 'slow', conclusion: null, state: 'PENDING' }]
+  assert.throws(() => mergePr(d, 'SRI-1', () => {}), /PR #1 has failing checks: gitleaks, ci\/legacy/)
+  assert.equal(gh.prs[0].state, 'OPEN')
+  gh.checks = [{ name: 'check', conclusion: 'SUCCESS' }, { context: STATUS_CONTEXT, state: 'FAILURE' }]
+  // the Linear note after merging is best effort (e.g. Linear's hourly limit)
+  const before = d.world.fail!
+  d.world.fail = (c) => (c.cmd === 'orca' && c.args.includes('comment') ? { code: 1, stdout: '', stderr: 'Rate limit exceeded' } : before(c))
+  assert.deepEqual(mergePr(d, 'SRI-1', () => {}), { url: 'https://github.com/octo/demo/pull/1', already: false })
+  d.world.fail = before
+  gh.prs[0].state = 'OPEN'
+  gh.checks = undefined as never
+  assert.equal(mergePr(d, 'SRI-1', () => {}).already, false, 'a PR without checks merges')
+  gh.checks = []
   // a failed merge with no output still explains itself
   d.cfg.github.autoMerge = 'factory'
   gh.prs[0].state = 'OPEN'

@@ -110,6 +110,20 @@ test('linear: CLI-backed issue operations', () => {
   assert.deepEqual(timed.blockedBy('SRI-1'), [], 'cached until it expires')
   clock = Linear.RELATIONS_TTL_MS
   assert.deepEqual(timed.blockedBy('SRI-1'), ['SRI-9'])
+  // issues: cached for the window, a local write invalidates
+  clock = 0
+  const issueCalls = () => w.calls.filter((c) => c.args.includes('issue') && c.args.includes('SRI-1') && !c.args.includes('--relations')).length
+  timed.getIssue('SRI-1')
+  const n = issueCalls()
+  timed.getIssue('SRI-1')
+  assert.equal(issueCalls(), n, 'cached')
+  timed.setState('SRI-1', 'In Progress')
+  assert.equal(timed.getIssue('SRI-1').stateType, 'started', 'write invalidates')
+  timed.setProject('SRI-1', 'p1')
+  timed.getIssue('SRI-1')
+  clock = Linear.ISSUE_TTL_MS
+  timed.getIssue('SRI-1')
+  assert.equal(issueCalls(), n + 3)
   d.linear.setState('SRI-1', 'In Progress')
   assert.equal(w.issues['SRI-1'].state.type, 'started')
   assert.throws(() => d.linear.setState('SRI-1', 'Nope'), /linear_invalid_state/)
