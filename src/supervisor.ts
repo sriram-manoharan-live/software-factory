@@ -459,8 +459,14 @@ export function supervise(d: Deps, opts: SuperviseOptions): void {
   }
 }
 
+/** Shell command that keeps the supervisor running (Ctrl-C stops the loop). */
+export function supervisorLoop(d: Deps): string {
+  return `while true; do ${sfCommand(d)} supervise; echo "supervisor exited; restarting in 5s (Ctrl-C to stop)"; sleep 5; done`
+}
+
 /** Open the supervisor in its own Orca terminal in the factory workspace. */
 export function startSupervisorPane(d: Deps): string {
-  return d.orca.createTerminal(pathSelector(d.factoryRoot), 'Factory supervisor', `${sfCommand(d)} supervise`, false)
+  // Runs in a loop: its watchdog exits a wedged supervisor and the loop starts a fresh one.
+  return d.orca.createTerminal(pathSelector(d.factoryRoot), 'Factory supervisor', supervisorLoop(d), false)
 }
 

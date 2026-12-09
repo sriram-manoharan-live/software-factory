@@ -127,6 +127,8 @@ export interface CliHooks {
   /** Run the agent attached to this terminal (bin/sf.ts inherits stdio; tests record the call). */
   spawn: Interactive
   sleep?: (ms: number) => void
+  /** Kill this process if `file`'s beat goes stale (bin/sf.ts runs a watchdog thread; tests record it). */
+  watchdog?: (file: string, staleMs: number) => void
 }
 
 export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): Promise<number> {
@@ -394,6 +396,8 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
 
     case 'supervise':
       io.out(`supervisor: max ${settings(d).maxAgents} agents, tick ${d.cfg.supervisor.tickMs / 1000}s`)
+      // A tick wedged in a child process call can block forever; its pane loop restarts it.
+      hooks.watchdog?.(join(d.store.root, 'supervisor.json'), Math.max(15 * 60_000, 20 * d.cfg.supervisor.tickMs))
       supervise(d, { log: (l) => io.out(`[${new Date().toISOString().slice(11, 19)}] ${l}`), maxTicks: typeof flags.ticks === 'string' ? Number(flags.ticks) : undefined, sleep: hooks.sleep })
       return 0
 

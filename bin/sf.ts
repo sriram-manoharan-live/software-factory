@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import { runCli } from '../src/cli.ts'
 import { loadConfig } from '../src/config.ts'
 import { realRunner } from '../src/exec.ts'
@@ -26,7 +27,26 @@ const listen = (d: Deps, port: number) => {
 const spawn = (cmd: string, args: string[], env: Record<string, string>) =>
   spawnSync(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1
 
-runCli(process.argv.slice(2), deps, io, { listen, spawn }).then(
+// A spawnSync can hang the main thread; a worker thread still runs and kills the
+// process when the supervisor's heartbeat goes stale, so its pane loop restarts it.
+const watchdog = (file: string, staleMs: number) => {
+  const src = `
+    const { readFileSync } = require('node:fs')
+    const { workerData: { file, staleMs, pid } } = require('node:worker_threads')
+    const start = Date.now()
+    setInterval(() => {
+      let beat = 0
+      try { beat = JSON.parse(readFileSync(file, 'utf8')).beat || 0 } catch {}
+      const last = Math.max(beat, start)
+      if (Date.now() - last > staleMs) {
+        process.stderr.write('supervisor watchdog: no tick for ' + Math.round((Date.now() - last) / 60000) + ' min; exiting so the pane restarts it\\n')
+        process.kill(pid, 'SIGKILL')
+      }
+    }, 30000)`
+  new Worker(src, { eval: true, workerData: { file, staleMs, pid: process.pid } }).unref()
+}
+
+runCli(process.argv.slice(2), deps, io, { listen, spawn, watchdog }).then(
   (code) => {
     if (process.argv[2] !== 'serve') process.exit(code)
   },

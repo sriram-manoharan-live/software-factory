@@ -324,7 +324,7 @@ test('supervisor: start failures and unlistable projects are reported, loop and 
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, now: () => 10_000_001, readRateLimit: noRate })
   assert.ok(logs.at(-1)!.includes('PAUSED: weekly usage 99%'))
   const h = startSupervisorPane(d)
-  assert.match(d.world.terminals[h].command, /sf\.ts' supervise$/)
+  assert.match(d.world.terminals[h].command, /^while true; do .*sf\.ts' supervise; .*sleep 5; done$/)
   assert.equal(d.world.terminals[h].title, 'Factory supervisor')
   assert.equal(projectView(d, 'p1').tickets.find((t) => t.id === 'SRI-1')!.model, 'claude-opus-5-5')
 })
@@ -557,7 +557,8 @@ test('cli: supervisor, reviews, combo verbs and the review gate', async () => {
   const d = seeded()
   const out: string[] = []
   const io = { out: (s: string) => out.push(s), err: (s: string) => out.push(s), env: {} }
-  const hooks = { listen: () => {}, spawn: () => 0, sleep: () => {} }
+  const dogs: [string, number][] = []
+  const hooks = { listen: () => {}, spawn: () => 0, sleep: () => {}, watchdog: (f: string, ms: number) => void dogs.push([f, ms]) }
   const run = (...a: string[]) => runCli(a, d, io, hooks)
   const last = () => out.at(-1)!
 
@@ -570,8 +571,10 @@ test('cli: supervisor, reviews, combo verbs and the review gate', async () => {
   assert.equal(last(), 'max agents 4, auto-start on')
   await run('supervisor', 'start')
   assert.match(last(), /^supervisor started in Orca terminal term_/)
+  assert.match(d.world.terminals[last().split(' ').pop()!].command, /^while true; do .* supervise; echo "supervisor exited; restarting in 5s \(Ctrl-C to stop\)"; sleep 5; done$/)
   await run('supervise', '--ticks', '1')
   assert.ok(out.some((l) => /^supervisor: max 4 agents, tick 30s$/.test(l)))
+  assert.deepEqual(dogs, [[join(d.store.root, 'supervisor.json'), 15 * 60_000]], 'watchdog armed on the status file')
   assert.ok(out.some((l) => /\] started +started SRI-1/.test(l)))
   await run('supervisor', 'status')
   assert.match(out.find((l) => l.startsWith('beat '))!, /agents 1\/4 · queue SRI-3$/)
