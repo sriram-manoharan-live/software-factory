@@ -295,13 +295,13 @@ export default function Panel() {
           <Text>{msg.text}</Text>
         </Callout>
       ) : null}
-      {current ? <TicketCard t={current} /> : null}
       {snap.cycle ? (
         <Text size="xs" muted>
           {`New tickets: ${snap.cycle.agents.map((a) => `${a.id === snap.cycle!.current ? '▶ ' : ''}${a.label}${a.pct !== null ? ` ${a.pct}%` : ''}${a.unavailable ? ` (${a.unavailable})` : ''}`).join(' → ')}`}
         </Text>
       ) : null}
       <Projects projects={snap.projects} />
+      {current ? <TicketCard t={current} /> : null}
       {list.length ? (
         <List label={only ? `${STATUS_LABEL[only]} tickets` : 'Tickets'}>
           {list.map((t) => (
