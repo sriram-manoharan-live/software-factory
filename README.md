@@ -37,16 +37,18 @@ Tickets run on **Claude Code** by default, with **Codex** and **Cursor** as fall
 - `providers.codex.approvals`: with `ask` (the default), Codex asks before running commands, and
   each request waits in the decision panel. With `bypass`, it runs with
   `--dangerously-bypass-approvals-and-sandbox`: fully automatic, but nothing vets its commands.
-- At every stage boundary the conductor picks the first provider that is **installed**, under
-  `providers.switchAtPct` (80%) of its usage limits as Orca reports them, and **not rate-limited**.
-  If it's the same provider, the conversation continues. If it's a different one, a fresh session
-  starts with a hand-off prompt (the ticket's plan, the branch's commits, `sf history`) and the
-  same stage instructions. Non-Claude agents read `skills/sf-stage/SKILL.md` directly and do the
+- **When a ticket starts**, the conductor gives it the first provider that is **installed**, under
+  `providers.switchAtPct` (95%) of its usage limits as Orca reports them, and **not rate-limited**.
+  The ticket keeps that provider through all its stages: crossing the limit mid-ticket changes
+  which provider the *next* ticket gets (`claude → codex → cursor`, back to Claude once it is
+  under its limit again).
+- If a running ticket **hits** a rate limit, it waits for the reset and then carries on with the
+  same agent. New tickets start on the next usable provider; everything pauses only when no
+  provider can take them.
+- A ticket is handed to another provider mid-pipeline only when its own is signed out or
+  uninstalled: a fresh session starts with a hand-off prompt (the ticket's plan, the branch's
+  commits, `sf history`). Non-Claude agents read `skills/sf-stage/SKILL.md` directly and do the
   `/simplify`, `/security-review` and `/code-review` work themselves.
-- If a Claude agent **hits** a rate limit mid-stage, the supervisor moves that ticket to the next
-  usable provider immediately (event `switched-provider`). It only pauses when no provider can
-  take the work.
-- When Claude is back under its limit, the next stage returns to Claude.
 - **Where you see the agent:** the left-pane name (`· codex` when it isn't Claude), each Action
   Center card, the drawer (the agent pill, plus which agent ran each stage), the supervisor's agent
   table and failover-order row (usage and why a provider is unavailable), ticket history (`switch`
@@ -119,7 +121,7 @@ Action Center shows it on every project page, where you can change the agent cap
 - **Agent cap:** `supervisor.maxAgents` (default 3, editable live). Ready tickets are started
   automatically, one per tick and `minStartGapMs` apart, so agents don't all hit the API at once.
 - **Rate limits:** it reads Claude usage from Orca (session and weekly %). At
-  `sessionPausePct`/`weeklyPausePct` (85/90) it pauses: running stages finish, but conductors don't
+  `sessionPausePct`/`weeklyPausePct` (95/95) it pauses: running stages finish, but conductors don't
   open new stages and nothing new starts. An agent that hits a 429 pauses everything until the
   stated reset time (or `rateLimitCooldownMs`), and is then told to carry on.
 - **Repairs:** restarts a dead agent pane (the conversation continues), re-runs a stalled, exited
@@ -233,7 +235,7 @@ being asked.
 | Close a done ticket's workspace (automatic when all its work is on GitHub) | `sf close <ID>` | ✕ on the card | **Close workspace** | |
 | Supervisor: start, status, max agents, auto-start | `sf supervisor start\|status\|set` | supervisor panel | | |
 | See which agent runs a ticket | `sf status`, `sf history <ID>` | card, drawer pill, supervisor table | card, list | Left-pane name shows `· codex` / `· cursor` |
-| Fail over to another agent provider | config `providers.order` | failover-order row | | Conductor at stage boundaries; supervisor on a rate-limit hit |
+| Fail over to another agent provider | config `providers.order` | failover-order row | | Conductor when a ticket starts; supervisor when a provider is signed out |
 | Link to a project, lane or ticket | `sf link …`, `sf web start` | lane 🔗, ticket 🔗 | Project panel / Stage lane / Open in Action Center | |
 
 ## Status colors

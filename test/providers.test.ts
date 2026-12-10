@@ -44,14 +44,15 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   assert.equal(unavailableReason(cfg, 'claude', s, 0), null)
   assert.equal(unavailableReason(cfg, 'cursor', s, 0), 'not installed')
   assert.equal(unavailableReason(cfg, 'codex', state({ signedIn: { codex: false } }), 0), 'not signed in')
-  assert.equal(chooseProvider(cfg, state({ signedIn: { codex: false }, usage: { ...s.usage, claude: { pct: 90, resetsAt: null } } }), 'claude', 0), 'claude', 'never fail over to a signed-out CLI')
-  assert.equal(unavailableReason(cfg, 'claude', state({ usage: { ...s.usage, claude: { pct: 81, resetsAt: null } } }), 0), 'usage 81% ≥ 80%')
+  assert.equal(chooseProvider(cfg, state({ signedIn: { codex: false }, usage: { ...s.usage, claude: { pct: 96, resetsAt: null } } }), 'claude', 0), 'claude', 'never fail over to a signed-out CLI')
+  assert.equal(unavailableReason(cfg, 'claude', state({ usage: { ...s.usage, claude: { pct: 96, resetsAt: null } } }), 0), 'usage 96% ≥ 95%')
+  assert.equal(unavailableReason(cfg, 'claude', state({ usage: { ...s.usage, claude: { pct: 94, resetsAt: null } } }), 0), null)
   assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 50), 'rate limited')
   assert.equal(unavailableReason(cfg, 'claude', state({ limitedUntil: { claude: 100 } }), 150), null, 'limit lifted')
 
   // claude first; near its limit → codex; codex limited too → stay on current (supervisor pauses)
   assert.equal(chooseProvider(cfg, s, 'claude', 0), 'claude')
-  const hot = state({ usage: { ...s.usage, claude: { pct: 90, resetsAt: null } } })
+  const hot = state({ usage: { ...s.usage, claude: { pct: 96, resetsAt: null } } })
   assert.equal(chooseProvider(cfg, hot, 'claude', 0), 'codex')
   assert.equal(chooseProvider(cfg, { ...hot, limitedUntil: { codex: 99 } }, 'claude', 0), 'claude')
   assert.equal(chooseProvider(cfg, state(), 'codex', 0), 'claude', 'switches back once Claude is available again')
@@ -141,51 +142,57 @@ function seeded() {
   return d
 }
 
-test('conductor: stage boundary fails over to Codex and back, with hand-off and history', () => {
+test('conductor: a ticket keeps its agent; the next ticket gets another near the limit', () => {
   const d = seeded()
-  const rec = startTicket(d, 'SRI-1')
-  const agent: (typeof d.world.agents)[number] = { state: 'done', worktreeId: `repo-1::${d.world.wtRoot}/sri-1`, terminalHandle: rec.agentTerminal!, sessionId: 's' }
-  d.world.agents.push(agent)
+  d.world.addIssue('SRI-2', 'Next', { project: { id: 'p1' } })
   let ps = state()
-  const tick = () => conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {}, providers: () => ps })
+  const tickOf = (id: string) => () => conductTick(d, id, true, { readTokens: () => null, readBackground: () => [], sleep: () => {}, providers: () => ps })
+  const agentFor = (id: string) => {
+    const r = startTicket(d, id)
+    d.world.agents.push({ state: 'done', worktreeId: `repo-1::${d.world.wtRoot}/${id.toLowerCase()}`, terminalHandle: r.agentTerminal!, sessionId: id })
+    return r
+  }
+  const rec = agentFor('SRI-1')
+  const tick = tickOf('SRI-1')
   tick() // plan starts on claude
   assert.equal(d.store.getTicket('SRI-1')!.stages.plan!.provider, 'claude')
-  // Claude near its limit when plan finishes: implement goes to Codex, fresh session + hand-off
+  // Claude near its limit when plan finishes: this ticket stays on Claude
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { ...t.stages, plan: { status: 'done' } } }))
-  ps = state({ usage: { ...ps.usage, claude: { pct: 88, resetsAt: null } } })
-  const r = tick()
+  ps = state({ usage: { ...ps.usage, claude: { pct: 97, resetsAt: null } } })
+  tick()
+  assert.equal(d.store.getTicket('SRI-1')!.stages.implement!.provider, 'claude')
+  // the next ticket starts on Codex, with no hand-off (nothing to take over)
+  const second = agentFor('SRI-2')
+  const r = tickOf('SRI-2')()
   assert.deepEqual(r.actions[0], { kind: 'relaunch', model: '', resume: false, provider: 'codex' })
   assert.equal(describeAction(r.actions[0]), '↻ relaunch on codex default model (fresh context)')
-  assert.equal(describeAction(r.actions[1]), '▶ stage Implement on codex default model')
+  assert.equal(describeAction(r.actions[1]), '▶ stage Plan on codex default model')
+  assert.deepEqual(d.store.getTicket('SRI-2')!.history!.filter((h) => h.event === 'switch').map((h) => h.note), ['claude → codex'])
+  assert.match(d.world.sentTo(second.agentTerminal!).at(-1)!, /^Read and follow .*sf-stage\/SKILL\.md to run stage "plan"/)
+  // its own provider rate limited: the next stage waits rather than changing agent
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { ...t.stages, implement: { ...t.stages.implement, status: 'done' } } }))
+  d.store.putDoc('supervisor', { providerLimits: { claude: d.store.now() + 60_000 } })
+  assert.equal(tick().heldBy, 'agent rate limited')
+  // records written before providers existed count as Claude
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, launch: { model: t.launch!.model, resume: true, seq: t.launch!.seq } }))
+  assert.equal(tick().heldBy, 'agent rate limited')
+  assert.equal(d.store.getTicket('SRI-1')!.stage, 'implement')
+  d.store.putDoc('supervisor', {})
+  tick()
   let t = d.store.getTicket('SRI-1')!
-  assert.deepEqual(t.launch, { provider: 'codex', model: '', resume: false, seq: 2 })
-  assert.equal(t.stages.implement!.provider, 'codex')
-  assert.deepEqual(t.history!.filter((h) => h.event === 'switch').map((h) => h.note), ['claude → codex'])
-  assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, /^You are taking over Software Factory ticket SRI-1 mid-pipeline.*Read and follow .*sf-stage\/SKILL\.md to run stage "implement"/)
-  assert.equal(syncSidebarName(d), '🟡 SRI-1 Scaffold · Implement · codex')
-  // the next stage on Codex: no /compact (Claude-only), no relaunch, same provider
-  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, implement: { ...x.stages.implement, status: 'done' } } }))
-  const r2 = tick()
-  assert.deepEqual(r2.actions.map((a) => a.kind), ['start-stage', 'prompt'])
-  assert.match((r2.actions[1] as { text: string }).text, /^Read and follow .* stage "commit_push"/)
-  // Claude available again: the following stage goes back to Claude, fresh session
-  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, commit_push: { status: 'done' } } }))
-  ps = state()
-  const r3 = tick()
-  assert.deepEqual(r3.actions.map((a) => a.kind), ['relaunch', 'start-stage', 'prompt'])
-  assert.equal((r3.actions[0] as { provider: string }).provider, 'claude')
-  assert.match((r3.actions[2] as { text: string }).text, /^You are taking over[\s\S]*\/sf-stage SRI-1 advisor/)
-  t = d.store.getTicket('SRI-1')!
-  assert.equal(t.launch!.provider, 'claude')
+  assert.deepEqual([t.stage, t.launch!.provider], ['commit_push', 'claude'])
+  assert.equal(syncSidebarName(d), '🟡 SRI-1 Scaffold · Commit & push')
   assert.equal(projectView(d, 'p1').tickets[0].provider, 'claude')
-  assert.equal(projectView(d, 'p1').tickets[0].stages.find((s) => s.id === 'implement')!.provider, 'codex')
+  assert.ok(!d.world.sentTo(rec.agentTerminal!).some((m) => m.startsWith('You are taking over')))
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, commit_push: { status: 'done' } } }))
+  tick()
   // the default provider state is used when none is injected
-  d.store.updateTicket('SRI-1', (x) => ({ ...x, stageDoneThisTurn: true, stages: { ...x.stages, advisor: { status: 'done' } } }))
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: null }))
   assert.equal(conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} }).rec.launch!.provider, 'claude')
   // records written before providers existed are treated as Claude
   d.store.updateTicket('SRI-1', (x) => ({ ...x, launch: { model: 'claude-sonnet-5-5', resume: true, seq: 7 }, stageDoneThisTurn: true, stages: { ...x.stages, [x.stage!]: { status: 'done' } } }))
   assert.equal(projectView(d, 'p1').tickets[0].provider, 'claude')
-  assert.equal(tick().rec.launch!.provider, 'claude')
+  assert.equal(tick().rec.launch!.provider ?? 'claude', 'claude')
   assert.equal(new (d.orca.constructor as typeof import('../src/orca.ts').Orca)(d.cfg, () => ({ code: 1, stdout: '', stderr: 'x' })).rateLimits(), null)
   // enterStage with no provider decision keeps the current one
   assert.equal((enterStage({ ...t, launch: { provider: 'codex', model: '', resume: true, seq: 3 } }, 'push', null, d.cfg)[0] as { provider: string }).provider, 'codex')
@@ -212,37 +219,29 @@ test('conductor delivers a prompt queued for a relaunched agent once it is ready
   assert.equal(d.store.getTicket('SRI-1')!.pendingPrompt, null)
 })
 
-test('supervisor: a rate-limited Claude agent moves to Codex at once; pauses only with no fallback', () => {
+test('supervisor: a rate-limited ticket waits on its own agent; pauses only with no fallback', () => {
   const d = seeded()
   const rec = startTicket(d, 'SRI-1')
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } }, conductorBeat: 1000 }))
   d.world.terminals[rec.conductorTerminal!].screen = 'running'
   const hit = { at: 1000, text: 'You have hit your limit' }
   let r = superviseTick(d, { now: () => 2000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })
-  assert.equal(r.events[0].kind, 'switched-provider')
-  assert.match(r.events[0].message, /continuing Implement on Codex/)
+  assert.equal(r.events[0].kind, 'rate-limited')
   let t = d.store.getTicket('SRI-1')!
-  assert.deepEqual([t.launch!.provider, t.launch!.resume, t.launch!.seq], ['codex', false, 2])
-  assert.match(t.pendingPrompt!, /taking over .* stage "implement"/)
-  assert.equal(t.history!.at(-1)!.note, 'claude rate limited → codex')
-  assert.equal(d.world.sentTo(rec.agentTerminal!).at(-1), '/exit')
-  assert.equal(r.status.paused, false, 'no pause while Codex can carry the work')
+  assert.deepEqual([t.launch!.provider, t.launch!.seq, t.pendingPrompt ?? null], ['claude', 1, null])
+  assert.equal(r.status.paused, false, 'no pause while Codex can take new tickets')
   assert.equal(r.status.providerLimits.claude, 1000 + d.cfg.supervisor.rateLimitCooldownMs)
   assert.deepEqual(r.status.providers.map((p) => [p.id, p.installed, p.unavailable]), [
     ['claude', true, 'rate limited'],
     ['codex', true, null],
     ['cursor', false, 'not installed']
   ])
-  assert.equal(r.status.agents[0].provider, 'codex')
-  // the limit is remembered across ticks; a Codex ticket's (Claude) transcript is not re-read
-  r = superviseTick(d, { now: () => 3000, readRateLimit: () => { throw new Error('not read for codex tickets') }, providers: () => state(), pidAlive: () => true })
+  // reported once, and the limit is remembered across ticks
+  r = superviseTick(d, { now: () => 3000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })
+  assert.ok(!r.events.some((e) => e.kind === 'rate-limited'))
   assert.equal(r.status.providerLimits.claude, 1000 + d.cfg.supervisor.rateLimitCooldownMs)
-  // no stage to continue: falls back to the plain cooldown
-  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: null, rateLimitedUntil: null, launch: { ...x.launch!, provider: 'claude' } }))
-  r = superviseTick(d, { now: () => 4000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })
-  assert.ok(r.events.some((e) => e.kind === 'rate-limited'))
-  // no fallback at all: cooldown and pause, as before
-  d.store.updateTicket('SRI-1', (x) => ({ ...x, stage: 'implement', rateLimitedUntil: null }))
+  // no fallback at all: cooldown and pause
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, rateLimitedUntil: null }))
   r = superviseTick(d, { now: () => 5000, readRateLimit: () => hit, providers: () => state({ installed: { claude: true } }), pidAlive: () => true })
   assert.ok(r.events.some((e) => e.kind === 'rate-limited'))
   assert.equal(r.status.paused, true)

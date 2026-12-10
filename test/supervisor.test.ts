@@ -111,8 +111,9 @@ test('supervisor settings, throttle and pause visibility', () => {
   const u = (s: number | null, w: number | null) => ({ sessionPct: s, sessionResetsAt: 10, weeklyPct: w, weeklyResetsAt: 20 })
   assert.equal(throttle(null, null, 0, d.cfg), null)
   assert.equal(throttle(u(50, 50), null, 0, d.cfg), null)
-  assert.deepEqual(throttle(u(90, 10), null, 0, d.cfg), { reason: 'session usage 90% ≥ 85%', until: 10 })
-  assert.deepEqual(throttle(u(10, 95), null, 0, d.cfg), { reason: 'weekly usage 95% ≥ 90%', until: 20 })
+  assert.equal(throttle(u(94, 94), null, 0, d.cfg), null)
+  assert.deepEqual(throttle(u(96, 10), null, 0, d.cfg), { reason: 'session usage 96% ≥ 95%', until: 10 })
+  assert.deepEqual(throttle(u(10, 95), null, 0, d.cfg), { reason: 'weekly usage 95% ≥ 95%', until: 20 })
   assert.deepEqual(throttle(u(10, 10), 500, 100, d.cfg), { reason: 'rate limit hit; cooling down', until: 500 })
   assert.equal(throttle(u(null, null), 50, 100, d.cfg), null, 'expired cooldown')
 
@@ -176,7 +177,7 @@ test('supervisor schedules ready tickets one at a time under the cap, spaced out
 test('supervisor pauses on usage and rate limits, and holds conductors', () => {
   const d = seeded()
   let now = 1_000_000
-  d.world.account = { rateLimits: { claude: { session: { usedPercent: 92, resetsAt: now + 60_000 } } } }
+  d.world.account = { rateLimits: { claude: { session: { usedPercent: 96, resetsAt: now + 60_000 } } } }
   let r = superviseTick(d, { now: () => now, readRateLimit: noRate })
   assert.deepEqual(r.events.map((e) => e.kind), ['paused'])
   assert.equal(r.status.paused, true)
@@ -656,7 +657,7 @@ test('api: supervisor status, start and live config', () => {
   const d = seeded()
   const c = new ViewCache(0)
   let r = api(d, c, 'GET', '/api/supervisor', {})
-  assert.deepEqual(r.body, { running: false, status: null, settings: { maxAgents: 3, autoStart: true }, limits: { sessionPausePct: 85, weeklyPausePct: 90 } })
+  assert.deepEqual(r.body, { running: false, status: null, settings: { maxAgents: 3, autoStart: true }, limits: { sessionPausePct: 95, weeklyPausePct: 95 } })
   superviseTick(d, { now: () => d.store.now(), readRateLimit: noRate })
   r = api(d, c, 'GET', '/api/supervisor', {})
   assert.equal((r.body as { running: boolean }).running, true)

@@ -150,7 +150,9 @@ sequenceDiagram
 ## 4. Ticket pipeline
 
 Each stage runs on its own model. Switching model restarts the agent with `--continue`, so the
-conversation is kept and your saved default model is never touched.
+conversation is kept and your saved default model is never touched. The agent provider (Claude
+Code, Codex or Cursor) is chosen when the ticket starts, by usage (under 95%), and stays for the
+whole ticket.
 
 ```mermaid
 flowchart LR
@@ -272,7 +274,7 @@ flowchart TB
   D3 -- no --> D4{"Stage failed?"}
   D4 -- "retries left" --> F5["Retry with failure note"]
   D4 -- exhausted --> F6["gave-up event → needs a person"]
-  R --> H{"Paused?<br/>usage ≥ 85 / 90 % or cooldown"}
+  R --> H{"Paused?<br/>usage ≥ 95 % or cooldown"}
   H -- yes --> P["status.paused = true<br/>conductors hold new stages"]
   H -- no --> Q{"Free slot (maxAgents)<br/>and start gap elapsed?"}
   Q -- yes --> S["Running projects: current stage's ready tickets<br/>start one · advance stage · finish run"]

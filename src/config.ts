@@ -85,8 +85,8 @@ export interface FactoryConfig {
   /** Project scoping (research before planning): the most capable model at high effort. */
   scoping: { enabled: boolean; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
   /**
-   * Agent providers in failover order. Before each stage the first provider that is installed,
-   * under switchAtPct of its usage limits and not rate-limited is used.
+   * Agent providers in failover order. When a ticket starts, the first provider that is installed,
+   * under switchAtPct of its usage limits and not rate-limited is used for the whole ticket.
    */
   providers: {
     order: ('claude' | 'codex' | 'cursor')[]
@@ -155,15 +155,15 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       maxRetries: 2,
       conductorStaleMs: 15 * 60_000,
       minStartGapMs: 60_000,
-      sessionPausePct: 85,
-      weeklyPausePct: 90,
+      sessionPausePct: 95,
+      weeklyPausePct: 95,
       rateLimitCooldownMs: 15 * 60_000,
       keepAwake: true
     },
     scoping: { enabled: true, model: 'claude-opus-5-5', effort: 'high' },
     providers: {
       order: ['claude', 'codex', 'cursor'],
-      switchAtPct: 80,
+      switchAtPct: 95,
       codex: { command: 'auto', model: '', approvals: 'ask' },
       cursor: { command: 'cursor-agent', model: '' }
     },

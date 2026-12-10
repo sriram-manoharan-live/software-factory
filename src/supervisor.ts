@@ -85,7 +85,7 @@ export function activeTickets(d: Deps): TicketRecord[] {
 
 /**
  * Why new work should wait right now, or null. Pure. While another provider can take over,
- * Claude's own usage does not pause anything: conductors move stages to that provider instead.
+ * Claude's own usage does not pause anything: new tickets start on that provider instead.
  */
 export function throttle(usage: Usage | null, cooldownUntil: number | null, now: number, cfg: Deps['cfg'], fallback = false): { reason: string; until: number | null } | null {
   if (cooldownUntil !== null && cooldownUntil > now) return { reason: 'rate limit hit; cooling down', until: cooldownUntil }
@@ -301,8 +301,9 @@ function repair(
     restartConductor(d, t)
     ev({ kind: 'restarted-conductor', ...base, message: `${id}: conductor ${stale ? 'stalled' : 'had exited'}; restarted` })
   }
-  // 3. Rate limit (read from Claude's transcript): move the ticket to another provider now, or, when
-  // none can take it, pause everything until the limit resets and then nudge the agent on.
+  // 3. Rate limit (read from Claude's transcript): this ticket keeps its agent and waits for the
+  // reset, then is nudged on. Tickets started meanwhile go to another provider; only when none can
+  // take them does everything pause.
   const hit = t.worktreePath && provider === 'claude' ? readRateLimit(t.worktreePath) : null
   if (hit) {
     // The reset time is relative to when the limit was hit: once it has passed, the same message
@@ -310,25 +311,11 @@ function repair(
     const until = resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
     if (until > now) {
       limits.claude = Math.max(limits.claude ?? 0, until)
-      const alt = chooseProvider(d.cfg, live(), 'claude', now)
-      if (alt !== 'claude' && t.stage) {
-        const stage = t.stage
-        const model = providerModel(d.cfg, alt, stage, t) ?? ''
-        d.store.updateTicket(id, (r) =>
-          withHistory(
-            { ...r, rateLimitedUntil: until, launch: { provider: alt, model, resume: false, seq: (r.launch as LaunchSpec).seq + 1 }, pendingPrompt: providerPrompt(alt, id, stage, d.factoryRoot, true) },
-            { at: now, stage, event: 'switch', provider: alt, model: model || undefined, note: `claude rate limited → ${alt}` }
-          )
-        )
-        d.orca.send(t.agentTerminal as string, '/exit')
-        ev({ kind: 'switched-provider', ...base, message: `${id}: Claude hit its limit; continuing ${stageDef(stage).label} on ${PROVIDER_LABEL[alt]}` })
-        return cooldownUntil
-      }
       if (t.rateLimitedUntil !== until) {
         d.store.updateTicket(id, (r) => ({ ...r, rateLimitedUntil: until }))
         ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
       }
-      return Math.max(cooldownUntil ?? 0, until)
+      return fallbackAvailable(d.cfg, live(), 'claude', now) ? cooldownUntil : Math.max(cooldownUntil ?? 0, until)
     }
     if (t.stage) {
       d.orca.send(t.agentTerminal as string, stagePrompt(id, t.stage))

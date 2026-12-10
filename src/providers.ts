@@ -1,7 +1,7 @@
-// Agent providers (Claude Code, Codex, Cursor) and failover between them. Before each stage the
-// conductor runs it on the first provider in `providers.order` that is installed, under
-// `providers.switchAtPct` of its usage limits and not rate-limited right now. Switching provider
-// starts a fresh session with a hand-off prompt; staying keeps the conversation.
+// Agent providers (Claude Code, Codex, Cursor) and failover between them. When a ticket starts, the
+// conductor gives it the first provider in `providers.order` that is installed, under
+// `providers.switchAtPct` of its usage limits and not rate-limited right now; the ticket keeps it.
+// Only a signed-out or uninstalled provider moves a ticket mid-pipeline, with a hand-off prompt.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FactoryConfig, StageId } from './config.ts'

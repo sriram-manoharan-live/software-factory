@@ -31,7 +31,7 @@ export interface Observation {
   backgroundPending?: boolean
   /** How long the agent has been idle; brief idle blips (skill hand-offs) are not questions. */
   doneForMs?: number
-  /** Provider the next stage should run on (computed only when a stage boundary is reached). */
+  /** Provider the ticket should run on (computed only before its first stage). */
   provider?: ProviderId
 }
 
@@ -219,14 +219,16 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     rec = d.store.updateTicket(identifier, (t) => ({ ...t, pendingPrompt: null }))
     return { rec, actions: [], finished: false, turnSeen: false }
   }
-  // Which provider the next stage runs on is only worked out at a stage boundary.
-  const atBoundary = !rec.stage || (rec.stages[rec.stage]?.status === 'done' && rec.stageDoneThisTurn === true && obs.agent === 'done')
-  if (atBoundary) obs.provider = chooseProvider(d.cfg, (opts.providers ?? providerState)(d), rec.launch?.provider ?? 'claude', now)
+  // A ticket's provider is chosen once, before its first stage; usage limits move later tickets only.
+  if (!rec.stage) obs.provider = chooseProvider(d.cfg, (opts.providers ?? providerState)(d), rec.launch?.provider ?? 'claude', now)
   let actions = decide(rec, obs, d.cfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
   const wantsStage = actions.some((a) => a.kind === 'start-stage')
-  const heldBy = !wantsStage ? null : projectPaused(d, rec.projectId) ? 'project paused' : isPaused(d, now) ? 'supervisor paused for usage limits' : null
+  // A ticket whose own provider hit its limit waits for the reset rather than changing agent.
+  const limitedUntil = d.store.getDoc<{ providerLimits?: Partial<Record<ProviderId, number>> }>('supervisor')?.providerLimits?.[rec.launch?.provider ?? 'claude'] ?? 0
+  const waiting = Boolean(rec.stage) && limitedUntil > now
+  const heldBy = !wantsStage ? null : projectPaused(d, rec.projectId) ? 'project paused' : isPaused(d, now) ? 'supervisor paused for usage limits' : waiting ? 'agent rate limited' : null
   const held = heldBy !== null
   if (held) actions = []
   rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
