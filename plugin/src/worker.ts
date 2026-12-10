@@ -44,12 +44,20 @@ function readDir<T>(dir: string): T[] {
   return out
 }
 
+function readDoc<T>(file: string): T | null {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch {
+    return null
+  }
+}
+
 export function loadSnapshot(s: Settings, home = homedir()): Snapshot {
   const dir = expandHome(s.stateDir, home)
   return buildSnapshot(readDir<TicketRecord>(join(dir, 'tickets')), readDir<ProjectRecord>(join(dir, 'projects')), {
     actionCenterUrl: s.actionCenterUrl,
     compactWarnPct: s.compactWarnPct
-  })
+  }, readDoc<{ provider: string }>(join(dir, 'rotation.json'))?.provider ?? null, readDoc<{ providers?: { id: string; pct: number | null; unavailable: string | null }[] }>(join(dir, 'supervisor.json'))?.providers ?? [])
 }
 
 /** PATH for `sf`: the worker's own PATH can miss the orca CLI, node and gh. */
@@ -128,6 +136,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)
     if (!['start', 'pause', 'resume', 'replan'].includes(action)) throw new Error(`invalid action: ${action}`)
     return act(['project', action, id, ...(action === 'replan' && goal?.trim() ? ['--goal', goal.trim()] : [])])
+  })
+  orca.panels.handle('sf.openProject', async ({ id }) => {
+    if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)
+    const url = `${(await readSettings(orca)).actionCenterUrl.replace(/\/+$/, '')}/#${encodeURIComponent(id)}`
+    return new Promise((resolve) => {
+      execFile('orca', ['tab', 'create', '--url', url], { env: { ...process.env, PATH: sfPath() } }, (err, _out, stderr) => resolve({ ok: !err, message: err ? (stderr || err.message).trim() : 'opened in an Orca tab' }))
+    })
   })
   orca.panels.handle('sf.close', ({ id }) => {
     checkId(id)

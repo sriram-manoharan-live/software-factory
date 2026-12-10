@@ -103,7 +103,55 @@ function renderProject() {
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
   const stats = el('div', { class: 'stats' }, ...Object.entries(STATUS).filter(([k]) => k !== 'closed').map(([k, label]) =>
     el('div', { class: 'stat' }, el('span', { class: 'dot', style: `--c:${cssVar(k)}` }, label), el('b', {}, (v.counts[k] || 0) + (k === 'done' ? v.counts.closed || 0 : 0)))))
-  $('#main').replaceChildren(head, renderSupervisor(p.id), renderDecisions(v), stats, renderGraph(v), renderRunLog(p))
+  $('#main').replaceChildren(head, renderSupervisor(p.id), renderDecisions(v), stats, renderGraph(v), renderDocs(p.id), renderRunLog(p))
+}
+
+// Documents are fetched once per project and the same node is reused, so the 5s refresh keeps
+// whatever is open and scrolled.
+const docNodes = new Map()
+function renderDocs(id) {
+  let node = docNodes.get(id)
+  if (node) return node
+  node = el('section', { class: 'sup docs', id: 'docs' }, el('b', {}, 'Project documentation'), el('div', { class: 'muted' }, 'Loading…'))
+  docNodes.set(id, node)
+  call('GET', `/api/projects/${encodeURIComponent(id)}/docs`)
+    .then(({ docs }) => node.replaceChildren(el('b', {}, 'Project documentation'),
+      ...(docs.length ? docs.map((doc) => el('details', {}, el('summary', {}, doc.title, el('span', { class: 'muted' }, ` · ${doc.path}`)), el('div', { class: 'md' }, ...markdown(doc.text)))) : [el('div', { class: 'muted' }, 'No documents in this project yet.')])))
+    .catch(() => docNodes.delete(id))
+  return node
+}
+
+/** Headings, lists, code fences, links and paragraphs, built as text nodes only. */
+function markdown(text) {
+  const out = []
+  let code = null
+  let list = null
+  const inline = (s) => s.split(/(\[[^\]]+\]\(https?:\/\/[^)\s]+\)|`[^`]+`|\*\*[^*]+\*\*)/).map((part) => {
+    const link = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(part)
+    if (link) return el('a', { href: link[2], target: '_blank', rel: 'noopener' }, link[1])
+    if (part.startsWith('`') && part.endsWith('`')) return el('code', {}, part.slice(1, -1))
+    if (part.startsWith('**') && part.endsWith('**')) return el('strong', {}, part.slice(2, -2))
+    return part
+  })
+  for (const line of text.split('\n')) {
+    if (line.startsWith('```')) {
+      if (code) { out.push(el('pre', {}, code.join('\n'))); code = null } else code = []
+      continue
+    }
+    if (code) { code.push(line); continue }
+    const item = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(line)
+    if (item) {
+      if (!list) out.push((list = el('ul')))
+      list.append(el('li', {}, ...inline(item[1])))
+      continue
+    }
+    list = null
+    const head = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (head) out.push(el(`h${Math.min(6, head[1].length + 2)}`, {}, ...inline(head[2])))
+    else if (line.trim()) out.push(el('p', {}, ...inline(line)))
+  }
+  if (code) out.push(el('pre', {}, code.join('\n')))
+  return out
 }
 
 const RUN_COLOR = { idle: 'var(--s-blocked)', running: 'var(--s-running)', paused: 'var(--s-needs_input)', done: 'var(--s-done)' }
@@ -214,7 +262,7 @@ function renderSupervisor(projectId) {
     s?.paused ? el('div', { class: 'callout' }, `Paused: ${s.pauseReason}${s.pauseUntil ? ` until ${fmtTime(s.pauseUntil)}` : ''}. Running stages finish; new stages and starts wait.`) : null,
     el('div', { class: 'sup-grid' },
       el('div', {}, meter('Claude session', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Claude weekly', s?.usage?.weeklyPct, sup.limits.weeklyPausePct),
-        el('div', { class: 'muted', style: 'margin-top:8px' }, 'Agent failover order'),
+        el('div', { class: 'muted', style: 'margin-top:8px' }, `Agent cycle for new tickets · now ${PROVIDER[sup.cycle.current] ?? sup.cycle.current} · moves on at ${sup.cycle.switchAtPct}% usage`),
         el('div', { class: 'row', style: 'margin-top:4px' }, ...(s?.providers ?? []).map((p, i) => el('span', { class: `pill ${p.unavailable ? 'off' : 'on'}`, title: p.unavailable ?? 'available' },
           `${i + 1}. ${PROVIDER[p.id] ?? p.id}${p.pct != null ? ` ${p.pct}%` : ''}${p.unavailable ? ` — ${p.unavailable}` : ' ✓'}`)))),
       el('div', {}, el('div', { class: 'muted' }, `Agents in this project (${agents.length})`),

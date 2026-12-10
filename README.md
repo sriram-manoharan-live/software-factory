@@ -57,6 +57,13 @@ Tickets run on **Claude Code** by default, then **Cursor** and **Codex** in a cy
   `cursor-agent` CLI installed. Set `providers.<id>.model` to choose a model (empty = the provider's
   default).
 
+## Project page
+
+Each project page in the Action Center shows the dependency tree, the supervisor with the agent
+cycle for new tickets, and the project's documents (scope, README, architecture, working rules) as
+they are on the base branch. In the Orca plugin each project has its dependency tree and a
+**Tree & docs in Orca** link, which opens that page in an Orca browser tab.
+
 ## Links
 
 The Action Center runs at **http://127.0.0.1:4777/**. Start it in its own Orca pane, which keeps

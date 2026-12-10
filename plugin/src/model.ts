@@ -91,6 +91,7 @@ export interface ProjectRecord {
   name: string
   repo?: string
   phase?: string
+  tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
   run?: { state: 'idle' | 'running' | 'paused' | 'done'; runs: number; level?: number | null; log: { at: number; kind: string; message: string }[] }
 }
 
@@ -105,6 +106,13 @@ export interface ProjectRow {
   link: string
   /** Link to the lane of the stage being worked (null when none). */
   laneLink: string | null
+  /** Dependency tree by stage: one line per ticket (icon, id, what it waits on). */
+  tree: { stage: number; tickets: string[] }[]
+}
+
+export interface AgentCycle {
+  current: string
+  agents: { id: string; label: string; pct: number | null; unavailable: string | null }[]
 }
 
 export interface StageRow {
@@ -164,6 +172,7 @@ export interface Snapshot {
   counts: Record<TicketStatus, number>
   actionCenterUrl: string
   compactWarnPct: number
+  cycle: AgentCycle | null
 }
 
 export const WINDOW_TOKENS = 200_000
@@ -214,7 +223,7 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
   }
 }
 
-export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[], opts: { actionCenterUrl: string; compactWarnPct: number }): Snapshot {
+export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[], opts: { actionCenterUrl: string; compactWarnPct: number }, rotation: string | null = null, providers: { id: string; pct: number | null; unavailable: string | null }[] = []): Snapshot {
   const byId = Object.fromEntries(projects.map((p) => [p.id, p]))
   const rows = tickets
     .filter((t) => t.status !== 'closed')
@@ -222,6 +231,8 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.id.localeCompare(b.id, 'en', { numeric: true }))
   const counts = { blocked: 0, ready: 0, running: 0, needs_input: 0, failed: 0, done: 0, closed: 0 } as Record<TicketStatus, number>
   for (const t of tickets) counts[t.status]++
+  const status = Object.fromEntries(tickets.map((t) => [t.identifier, t.status]))
+  const line = (id: string, deps: string[]) => `${STATUS_ICON[status[id] ?? 'blocked']} ${id}${deps.length ? ` ← ${deps.join(', ')}` : ''}`
   const projectRows: ProjectRow[] = projects.map((p) => ({
     id: p.id,
     name: p.name,
@@ -230,10 +241,14 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     stage: p.run?.level ?? null,
     planned: p.phase === 'planned',
     last: p.run?.log.at(-1)?.message ?? null,
+    tree: (p.tree?.levels ?? []).map((ids, i) => ({ stage: i + 1, tickets: ids.map((id) => line(id, p.tree?.blockedBy[id] ?? [])) })),
     link: actionCenterLink(opts.actionCenterUrl, p.id),
     laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null
   }))
-  return { tickets: rows, projects: projectRows, counts, ...opts }
+  const cycle = providers.length
+    ? { current: rotation ?? providers[0].id, agents: providers.map((a) => ({ id: a.id, label: PROVIDER_LABEL[a.id] ?? a.id, pct: a.pct, unavailable: a.unavailable })) }
+    : null
+  return { tickets: rows, projects: projectRows, counts, cycle, ...opts }
 }
 
 /** The ticket a workspace belongs to, from its branch (sf/sri-12-...) or folder name (sri-12). */

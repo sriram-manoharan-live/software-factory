@@ -25,6 +25,8 @@ export interface ProjectRun {
 }
 
 export interface ProjectRecord {
+  /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask Linear). */
+  tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
   id: string // Linear project id
   name: string
   slug: string

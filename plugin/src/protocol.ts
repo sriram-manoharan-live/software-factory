@@ -14,6 +14,8 @@ declare module 'orca' {
     'sf.answer': { input: { id: string; answer: string }; output: { ok: boolean; message: string } }
     /** Start, pause, resume or replan a project run. */
     'sf.project': { input: { id: string; action: 'start' | 'pause' | 'resume' | 'replan'; goal?: string }; output: { ok: boolean; message: string } }
+    /** Open a project's page (tree and documentation) in an Orca browser tab. */
+    'sf.openProject': { input: { id: string }; output: { ok: boolean; message: string } }
     /** Remove a done ticket's workspace. */
     'sf.close': { input: { id: string }; output: { ok: boolean; message: string } }
   }

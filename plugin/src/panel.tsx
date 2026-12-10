@@ -217,9 +217,19 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
               </Text>
             ) : null}
             <Row gap="sm" wrap>
+              <Link onPress={async () => report(p.name, await plugin.request('sf.openProject', { id: p.id }))}>Tree & docs in Orca</Link>
               <Link onPress={() => shell.openExternal(p.link)}>Project panel</Link>
               {p.laneLink ? <Link onPress={() => shell.openExternal(p.laneLink as string)}>{`Stage ${(p.stage as number) + 1} lane`}</Link> : null}
             </Row>
+            {p.tree.length ? (
+              <Collapsible title="Dependency tree" description={`${p.tree.length} stages`}>
+                <List label="Dependency tree">
+                  {p.tree.map((s) => (
+                    <ListItem title={`Stage ${s.stage}`} description={s.tickets.join('   ·   ')} />
+                  ))}
+                </List>
+              </Collapsible>
+            ) : null}
             <Row gap="xs" wrap>
               {p.state === 'running' ? (
                 <Button size="sm" icon="pause" onPress={() => projectAction(p, 'pause')}>
@@ -286,6 +296,11 @@ export default function Panel() {
         </Callout>
       ) : null}
       {current ? <TicketCard t={current} /> : null}
+      {snap.cycle ? (
+        <Text size="xs" muted>
+          {`New tickets: ${snap.cycle.agents.map((a) => `${a.id === snap.cycle!.current ? '▶ ' : ''}${a.label}${a.pct !== null ? ` ${a.pct}%` : ''}${a.unavailable ? ` (${a.unavailable})` : ''}`).join(' → ')}`}
+        </Text>
+      ) : null}
       <Projects projects={snap.projects} />
       {list.length ? (
         <List label={only ? `${STATUS_LABEL[only]} tickets` : 'Tickets'}>

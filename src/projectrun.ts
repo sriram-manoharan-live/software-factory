@@ -78,6 +78,8 @@ export function advance(d: Deps, view: ProjectView): string[] {
     if (stored && waiting.includes(stored) && waiting.includes(t.status) && stored !== t.status) d.store.updateTicket(t.id, (r) => ({ ...r, status: t.status }))
   }
   const level = view.level
+  const tree = { levels: view.levels, blockedBy: Object.fromEntries(view.tickets.map((t) => [t.id, t.blockedBy])) }
+  if (JSON.stringify(tree) !== JSON.stringify(must(d, id).tree)) d.store.updateProject(id, (p) => ({ ...p, tree }))
   const run = runOf(must(d, id))
   if (level === null) {
     update(d, id, (r) => ({ ...r, state: 'done', finishedAt: d.store.now(), level: null }), { kind: 'finished', message: `run ${run.runs} finished: all ${view.tickets.length} tickets done` })

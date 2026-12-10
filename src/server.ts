@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { projectDocs } from './docs.ts'
 import { STAGE_IDS } from './config.ts'
 import { pauseProject, replanProject, resumeProject, startProject } from './projectrun.ts'
 import { actOnTicket, answerTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
@@ -55,6 +56,7 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
       })
     }
   }
+  if (method === 'GET' && res === 'projects' && id && verb === 'docs') return { status: 200, body: { docs: projectDocs(d, id) } }
   if (method === 'GET' && res === 'projects' && id && !verb) return { status: 200, body: cache.get(id, () => projectView(d, id)) }
   if (method === 'GET' && res === 'pipeline') {
     return { status: 200, body: { stages: STAGES.map((s) => ({ ...s, model: modelFor(s.id, {}, d.cfg) })), complexModel: d.cfg.complexModel, context: d.cfg.context, autoCompactPct: d.cfg.agent.autoCompactPct } }
@@ -63,7 +65,8 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
     if (method === 'GET' && !id) {
       const status = d.store.getDoc<SupervisorStatus>('supervisor')
       const fresh = status !== null && d.store.now() - status.beat < 3 * d.cfg.supervisor.tickMs
-      return { status: 200, body: { running: fresh, status, settings: settings(d), limits: { sessionPausePct: d.cfg.supervisor.sessionPausePct, weeklyPausePct: d.cfg.supervisor.weeklyPausePct } } }
+      const rotation = d.store.getDoc<{ provider: string }>('rotation')?.provider ?? d.cfg.providers.order[0]
+      return { status: 200, body: { running: fresh, status, settings: settings(d), cycle: { current: rotation, order: d.cfg.providers.order, switchAtPct: d.cfg.providers.switchAtPct }, limits: { sessionPausePct: d.cfg.supervisor.sessionPausePct, weeklyPausePct: d.cfg.supervisor.weeklyPausePct } } }
     }
     if (method === 'POST' && id === 'start') return { status: 200, body: { terminal: startSupervisorPane(d) } }
     if (method === 'POST' && id === 'config') {

@@ -87,3 +87,7 @@ svg .lane-focus { fill: color-mix(in srgb, var(--accent) 10%, transparent); stro
   .drawer { width: auto; border-left: 0; border-top: 1px solid var(--line); }
   main { padding: 16px; }
 }
+.docs details { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.docs summary { cursor: pointer; font-weight: 600; }
+.docs .md { max-height: 480px; overflow: auto; margin-top: 8px; font-size: 14px; }
+.docs pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow: auto; font-size: 12px; }

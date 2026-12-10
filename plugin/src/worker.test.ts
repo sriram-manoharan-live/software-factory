@@ -49,6 +49,19 @@ test('runSf resolves stdout and rejects with stderr', async () => {
   await assert.rejects(runSf({ ...s, sfPath: '/no/such/sf' }, []), /ENOENT/)
 })
 
+test('snapshot carries the dependency tree and the agent cycle', () => {
+  const state = mkdtempSync(join(tmpdir(), 'sf-tree-'))
+  mkdirSync(join(state, 'projects'))
+  const settings = { stateDir: state, sfPath: 'sf', actionCenterUrl: 'http://x', compactWarnPct: 60, notify: false }
+  writeFileSync(join(state, 'projects', 'p1.json'), JSON.stringify({ id: 'p1', name: 'Demo', tree: { levels: [['SRI-1'], ['SRI-2']], blockedBy: { 'SRI-2': ['SRI-1'] } } }))
+  assert.equal(loadSnapshot(settings).cycle, null)
+  assert.deepEqual(loadSnapshot(settings).projects[0].tree, [{ stage: 1, tickets: ['⏸ SRI-1'] }, { stage: 2, tickets: ['⏸ SRI-2 ← SRI-1'] }])
+  writeFileSync(join(state, 'supervisor.json'), JSON.stringify({ providers: [{ id: 'claude', pct: 90, unavailable: null }, { id: 'other', pct: null, unavailable: 'x' }] }))
+  assert.equal(loadSnapshot(settings).cycle!.current, 'claude')
+  writeFileSync(join(state, 'rotation.json'), JSON.stringify({ provider: 'codex' }))
+  assert.deepEqual(loadSnapshot(settings).cycle, { current: 'codex', agents: [{ id: 'claude', label: 'Claude', pct: 90, unavailable: null }, { id: 'other', label: 'other', pct: null, unavailable: 'x' }] })
+})
+
 test('worker: snapshot, notifications once, status bar, actions through sf', async () => {
   const { dir, sf, log } = stateDir()
   const host = mockHost({ capabilities: CAPS, settings: { stateDir: dir, sfPath: sf } })
