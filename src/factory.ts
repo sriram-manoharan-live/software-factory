@@ -193,6 +193,8 @@ export function projectView(d: Deps, projectId: string): ProjectView {
   const isActive = (id: string) => ACTIVE.includes(status[id])
   const finished = (id: string) => ['done', 'closed'].includes(status[id])
   const level = g.levels.findIndex((ids) => ids.some((id) => !finished(id)))
+  const tree = { levels: g.levels, blockedBy: Object.fromEntries(tickets.map((t) => [t.id, t.blockedBy])) }
+  if (JSON.stringify(tree) !== JSON.stringify(project.tree)) d.store.updateProject(projectId, (p) => ({ ...p, tree }))
   return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts, level: level === -1 ? null : level }
 }
 

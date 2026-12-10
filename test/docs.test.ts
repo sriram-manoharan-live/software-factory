@@ -25,7 +25,7 @@ test('project docs come from the base branch, else the local file; empty ones ar
   assert.deepEqual(projectDocs(d, 'missing'), [])
 })
 
-test('the scheduler saves the dependency tree for the plugin', () => {
+test('building a project view saves the dependency tree for the plugin', () => {
   const d = makeDeps()
   d.world.wtRoot = tmp('sf-wt-')
   d.world.projects.push({ id: 'p1', name: 'Demo', url: 'u', description: 'd', state: 'started' })
