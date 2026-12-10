@@ -146,19 +146,16 @@ test('supervisor schedules ready tickets one at a time under the cap, spaced out
   now += d.cfg.supervisor.minStartGapMs
   r = tick()
   assert.deepEqual(r.events.map((e) => e.ticket), ['SRI-3'])
-  // stage 2 waits until every stage-1 ticket is finished
+  // SRI-2 starts once its own dependency is done, even with SRI-3 still running
   setSettings(d, { maxAgents: 2 })
   d.world.issues['SRI-1'].state = { name: 'Done', type: 'completed' }
   d.store.updateTicket('SRI-1', (t) => ({ ...t, status: 'done' }))
   now += d.cfg.supervisor.minStartGapMs
   r = tick()
-  assert.deepEqual(r.events, [], 'SRI-2 is ready but stage 1 still has SRI-3 running')
-  d.store.updateTicket('SRI-3', (t) => ({ ...t, status: 'done' }))
-  now += d.cfg.supervisor.minStartGapMs
-  r = tick()
   assert.deepEqual(r.events.map((e) => e.ticket), ['SRI-2'])
+  d.store.updateTicket('SRI-3', (t) => ({ ...t, status: 'done' }))
   const log = d.store.getProject('p1')!.run!.log.map((e) => e.message)
-  assert.deepEqual(log.filter((m) => m.startsWith('stage')), ['stage 1 of 2: SRI-1, SRI-3', 'stage 2 of 2: SRI-2'])
+  assert.deepEqual(log.filter((m) => m.startsWith('stage')), ['stage 1 of 2: SRI-1, SRI-3'])
   now += d.cfg.supervisor.minStartGapMs
   assert.deepEqual(tick().status.queue, [])
   // all done: the run finishes by itself

@@ -1,5 +1,5 @@
-// Project runs: "Start project" lets the supervisor work through the dependency tree one stage
-// (level) at a time; when a stage's tickets are all finished it moves on to the next, and the run
+// Project runs: "Start project" lets the supervisor work through the dependency tree. A ticket
+// starts as soon as its own dependencies are done (longest chain of dependents first), and the run
 // ends when every ticket is done. Pause holds new tickets and new ticket stages; replan pauses the
 // run and opens the planner to revise the remaining work.
 import { pathSelector } from './orca.ts'
@@ -66,7 +66,7 @@ export function projectPaused(d: Deps, id: string): boolean {
 
 /**
  * Advance a running project from its view: record stage changes, finish the run when everything
- * is done, and return the tickets to start now (ready ones in the current stage).
+ * is done, and return the tickets to start now: every ready one, longest dependent chain first.
  */
 export function advance(d: Deps, view: ProjectView): string[] {
   const id = view.project.id
@@ -91,6 +91,8 @@ export function advance(d: Deps, view: ProjectView): string[] {
   if (run.level !== level) {
     update(d, id, (r) => ({ ...r, level }), { kind: 'stage', message: `stage ${level + 1} of ${view.levels.length}: ${view.levels[level].join(', ')}` })
   }
-  return view.ready.filter((t) => view.levels[level].includes(t))
+  const blocks = Object.fromEntries(view.tickets.map((t) => [t.id, t.blocks]))
+  const chain = (t: string): number => 1 + Math.max(0, ...blocks[t].map(chain))
+  return [...view.ready].sort((a, b) => chain(b) - chain(a))
 }
 

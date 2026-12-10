@@ -88,10 +88,9 @@ the first time it is planned. It is never worked: the factory leaves it out of t
 
 ## Project runs and decisions
 
-- **Start project** sets the project's run to *running*. The supervisor then starts the ready
-  tickets of the **current dependency stage**, under the agent cap. When every ticket in that
-  stage is done it moves to the next stage, and when all stages are done the run finishes
-  (*done*, logged). Projects that aren't running are never auto-started.
+- **Start project** sets the project's run to *running*. The supervisor then starts every ticket
+  whose **own dependencies are done**, longest chain of dependents first, under the agent cap.
+  When all tickets are done the run finishes (*done*, logged). Projects that aren't running are never auto-started.
 - Once a run is **done**, **Replan** becomes the main action and **Start project** becomes
   **Redo project**. Redo starts a new run without resetting any ticket, so it only does work when
   a replan has added tickets.
