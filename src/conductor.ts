@@ -220,7 +220,8 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     return { rec, actions: [], finished: false, turnSeen: false }
   }
   // A ticket's provider is chosen once, before its first stage; usage limits move later tickets only.
-  if (!rec.stage) obs.provider = chooseProvider(d.cfg, (opts.providers ?? providerState)(d), rec.launch?.provider ?? 'claude', now)
+  // New tickets carry on round the cycle from the agent the last new ticket got.
+  if (!rec.stage) obs.provider = chooseProvider(d.cfg, (opts.providers ?? providerState)(d), d.store.getDoc<{ provider: ProviderId }>('rotation')?.provider ?? d.cfg.providers.order[0], now)
   let actions = decide(rec, obs, d.cfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
@@ -231,6 +232,7 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const heldBy = !wantsStage ? null : projectPaused(d, rec.projectId) ? 'project paused' : isPaused(d, now) ? 'supervisor paused for usage limits' : waiting ? 'agent rate limited' : null
   const held = heldBy !== null
   if (held) actions = []
+  else if (obs.provider) d.store.putDoc('rotation', { provider: obs.provider })
   rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
   let finished = false

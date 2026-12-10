@@ -28,8 +28,8 @@ Combo testing (sf combo): several features merged onto main in one workspace, te
 
 ## Agent providers and failover
 
-Tickets run on **Claude Code** by default, with **Codex** and **Cursor** as fallbacks
-(`providers.order`, default `claude → codex → cursor`).
+Tickets run on **Claude Code** by default, then **Cursor** and **Codex** in a cycle
+(`providers.order`, default `claude → cursor → codex`).
 
 - A provider must also be **signed in**. Codex is checked with `codex login status`, using Orca's
   managed sign-in (`CODEX_HOME`), which agents also launch with. If a ticket's provider becomes
@@ -37,11 +37,11 @@ Tickets run on **Claude Code** by default, with **Codex** and **Cursor** as fall
 - `providers.codex.approvals`: with `ask` (the default), Codex asks before running commands, and
   each request waits in the decision panel. With `bypass`, it runs with
   `--dangerously-bypass-approvals-and-sandbox`: fully automatic, but nothing vets its commands.
-- **When a ticket starts**, the conductor gives it the first provider that is **installed**, under
-  `providers.switchAtPct` (95%) of its usage limits as Orca reports them, and **not rate-limited**.
+- **When a ticket starts**, the conductor gives it the provider the last ticket got, as long as it
+  is **installed**, under `providers.switchAtPct` (95%) of its usage limits as Orca reports them, and **not rate-limited**.
   The ticket keeps that provider through all its stages: crossing the limit mid-ticket changes
-  which provider the *next* ticket gets (`claude → codex → cursor`, back to Claude once it is
-  under its limit again).
+  which provider the *next* ticket gets. The cycle goes `claude → cursor → codex → claude`,
+  skipping unusable ones, and does not jump back just because an earlier provider reset.
 - If a running ticket **hits** a rate limit, it waits for the reset and then carries on with the
   same agent. New tickets start on the next usable provider; everything pauses only when no
   provider can take them.

@@ -183,11 +183,11 @@ export class Store {
   }
 
   /** A named JSON document in the state root (supervisor status and settings). */
-  getDoc<T>(name: 'supervisor' | 'supervisor-settings'): T | null {
+  getDoc<T>(name: 'supervisor' | 'supervisor-settings' | 'rotation'): T | null {
     return this.read<T>(join(this.root, `${name}.json`))
   }
 
-  putDoc(name: 'supervisor' | 'supervisor-settings', value: unknown): void {
+  putDoc(name: 'supervisor' | 'supervisor-settings' | 'rotation', value: unknown): void {
     const path = join(this.root, `${name}.json`)
     this.withLock(path, () => this.write(path, value))
   }

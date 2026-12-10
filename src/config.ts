@@ -85,7 +85,7 @@ export interface FactoryConfig {
   /** Project scoping (research before planning): the most capable model at high effort. */
   scoping: { enabled: boolean; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
   /**
-   * Agent providers in failover order. When a ticket starts, the first provider that is installed,
+   * Agent providers in failover order. When a ticket starts, the provider the last ticket got is used while it is installed,
    * under switchAtPct of its usage limits and not rate-limited is used for the whole ticket.
    */
   providers: {
@@ -162,7 +162,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     },
     scoping: { enabled: true, model: 'claude-opus-5-5', effort: 'high' },
     providers: {
-      order: ['claude', 'codex', 'cursor'],
+      order: ['claude', 'cursor', 'codex'],
       switchAtPct: 95,
       codex: { command: 'auto', model: '', approvals: 'ask' },
       cursor: { command: 'cursor-agent', model: '' }

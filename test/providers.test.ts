@@ -55,7 +55,13 @@ test('providers: usage, availability, order, models, argv, prompts', () => {
   const hot = state({ usage: { ...s.usage, claude: { pct: 96, resetsAt: null } } })
   assert.equal(chooseProvider(cfg, hot, 'claude', 0), 'codex')
   assert.equal(chooseProvider(cfg, { ...hot, limitedUntil: { codex: 99 } }, 'claude', 0), 'claude')
-  assert.equal(chooseProvider(cfg, state(), 'codex', 0), 'claude', 'switches back once Claude is available again')
+  assert.equal(chooseProvider(cfg, state(), 'codex', 0), 'codex', 'no jump back when Claude resets')
+  const all = state({ installed: { claude: true, codex: true, cursor: true } })
+  const full = { pct: 96, resetsAt: null }
+  assert.equal(chooseProvider(cfg, { ...all, usage: { ...all.usage, claude: full } }, 'claude', 0), 'cursor')
+  assert.equal(chooseProvider(cfg, { ...all, usage: { ...all.usage, cursor: full } }, 'cursor', 0), 'codex')
+  assert.equal(chooseProvider(cfg, { ...all, usage: { ...all.usage, codex: full } }, 'codex', 0), 'claude', 'wraps round')
+  assert.equal(chooseProvider({ ...cfg, providers: { ...cfg.providers, order: ['claude'] } }, all, 'codex', 0), 'claude', 'provider dropped from the order')
   assert.equal(fallbackAvailable(cfg, hot, 'claude', 0), true)
   assert.equal(fallbackAvailable(cfg, state({ installed: { claude: true } }), 'claude', 0), false)
 
@@ -169,6 +175,12 @@ test('conductor: a ticket keeps its agent; the next ticket gets another near the
   assert.equal(describeAction(r.actions[1]), '▶ stage Plan on codex default model')
   assert.deepEqual(d.store.getTicket('SRI-2')!.history!.filter((h) => h.event === 'switch').map((h) => h.note), ['claude → codex'])
   assert.match(d.world.sentTo(second.agentTerminal!).at(-1)!, /^Read and follow .*sf-stage\/SKILL\.md to run stage "plan"/)
+  // Claude has reset, but the next ticket carries on round the cycle from Codex
+  ps = state()
+  d.world.addIssue('SRI-3', 'Third', { project: { id: 'p1' } })
+  agentFor('SRI-3')
+  tickOf('SRI-3')()
+  assert.equal(d.store.getTicket('SRI-3')!.stages.plan!.provider, 'codex')
   // its own provider rate limited: the next stage waits rather than changing agent
   d.store.updateTicket('SRI-1', (t) => ({ ...t, stageDoneThisTurn: true, stages: { ...t.stages, implement: { ...t.stages.implement, status: 'done' } } }))
   d.store.putDoc('supervisor', { providerLimits: { claude: d.store.now() + 60_000 } })
@@ -233,8 +245,8 @@ test('supervisor: a rate-limited ticket waits on its own agent; pauses only with
   assert.equal(r.status.providerLimits.claude, 1000 + d.cfg.supervisor.rateLimitCooldownMs)
   assert.deepEqual(r.status.providers.map((p) => [p.id, p.installed, p.unavailable]), [
     ['claude', true, 'rate limited'],
-    ['codex', true, null],
-    ['cursor', false, 'not installed']
+    ['cursor', false, 'not installed'],
+    ['codex', true, null]
   ])
   // reported once, and the limit is remembered across ticks
   r = superviseTick(d, { now: () => 3000, readRateLimit: () => hit, providers: () => state(), pidAlive: () => true })

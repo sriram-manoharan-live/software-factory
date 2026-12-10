@@ -1,6 +1,6 @@
 // Agent providers (Claude Code, Codex, Cursor) and failover between them. When a ticket starts, the
-// conductor gives it the first provider in `providers.order` that is installed, under
-// `providers.switchAtPct` of its usage limits and not rate-limited right now; the ticket keeps it.
+// conductor gives it the provider the last ticket got, or the next one round `providers.order` once
+// that one is at `providers.switchAtPct` of its usage limits or otherwise unusable; the ticket keeps it.
 // Only a signed-out or uninstalled provider moves a ticket mid-pipeline, with a hand-off prompt.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -66,9 +66,14 @@ export function unavailableReason(cfg: FactoryConfig, id: ProviderId, s: Provide
   return null
 }
 
-/** First usable provider in order; when none is usable, the current one (the supervisor pauses). */
+/**
+ * The current provider while it is usable, else the next usable one round the cycle in
+ * `providers.order`; when none is usable, the current one (the supervisor pauses).
+ */
 export function chooseProvider(cfg: FactoryConfig, s: ProviderState, current: ProviderId, now: number): ProviderId {
-  return cfg.providers.order.find((id) => unavailableReason(cfg, id, s, now) === null) ?? current
+  const { order } = cfg.providers
+  const at = Math.max(0, order.indexOf(current))
+  return [...order.slice(at), ...order.slice(0, at)].find((id) => unavailableReason(cfg, id, s, now) === null) ?? current
 }
 
 /** Whether any provider other than `except` could take over. */
