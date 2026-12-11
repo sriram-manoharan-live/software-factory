@@ -59,7 +59,8 @@ const watchdog = (file: string, staleMs: number) => {
 
 runCli(process.argv.slice(2), deps, io, { listen, spawn, watchdog }).then(
   (code) => {
-    if (process.argv[2] !== 'serve') process.exit(code)
+    // exit only after piped stdout has drained, or large --json output is cut off
+    if (process.argv[2] !== 'serve') process.stdout.write('', () => process.exit(code))
   },
   (e: Error) => {
     process.stderr.write(`sf: ${e.message}\n`)
