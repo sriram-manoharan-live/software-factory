@@ -3,7 +3,7 @@ const STATUS = {
   blocked: 'Blocked', ready: 'Ready', running: 'Running', needs_input: 'Needs input', failed: 'Failed', done: 'Done', closed: 'Closed'
 }
 const SVG = 'http://www.w3.org/2000/svg'
-const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null, focusStage: null, agents: null, open: new Set(), settingsNode: null, home: null, views: new Map(), viewsLoading: false }
+const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null, focusStage: null, agents: null, open: new Set(), settingsNode: null, home: null, views: new Map(), viewsLoading: false, again: false }
 const PROVIDER = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }
 const agentLabel = (provider, model) => `${PROVIDER[provider] ?? provider ?? '?'}${model ? ` · ${String(model).replace('claude-', '')}` : ''}`
 
@@ -44,6 +44,30 @@ function toast(msg) {
   setTimeout(() => t.remove(), 4000)
 }
 
+// Redraws happen every few seconds. Elements marked data-keep keep their scroll position, focus and
+// anything typed but not yet saved.
+document.addEventListener('input', (e) => { if (e.target.dataset?.keep) e.target.dataset.dirty = '1' })
+function redraw(root, draw) {
+  const kept = [...root.querySelectorAll('[data-keep]')].map((n) => ({ key: n.dataset.keep, value: n.value, checked: n.checked, dirty: n.dataset.dirty, focus: n === document.activeElement, at: [n.selectionStart, n.selectionEnd], top: n.scrollTop, left: n.scrollLeft }))
+  draw()
+  for (const k of kept) {
+    const n = root.querySelector(`[data-keep="${CSS.escape(k.key)}"]`)
+    if (!n) continue
+    if (k.dirty) { n.value = k.value; n.checked = k.checked; n.dataset.dirty = '1' }
+    n.scrollTop = k.top
+    n.scrollLeft = k.left
+    if (k.focus) { n.focus({ preventScroll: true }); if (k.at[0] != null) n.setSelectionRange(...k.at) }
+  }
+}
+const clean = (...nodes) => nodes.forEach((n) => delete n.dataset.dirty)
+
+/** "Updated 10:42:03", or what went wrong: the page never goes quietly stale. */
+function stamp(error) {
+  const s = $('#stamp')
+  s.textContent = error ? `Not updating: ${error}` : `Updated ${new Date().toLocaleTimeString()}`
+  s.classList.toggle('bad', Boolean(error))
+}
+
 function renderLegend() {
   $('#legend').replaceChildren(...Object.entries(STATUS).map(([k, v]) => el('span', { style: `--c:${cssVar(k)}` }, v)))
 }
@@ -76,17 +100,32 @@ async function openProject(id, route = {}) {
 
 async function refresh() {
   // A project view can take seconds to build (Linear calls); never stack refreshes on top of one.
-  if (state.loading) return
+  // Asked while one is under way (a click, a page change): run once more when it finishes.
+  if (state.loading) return void (state.again = true)
   state.loading = true
+  const wanted = state.current
   try {
-    if (!state.current) return await renderHome()
-    ;[state.view, state.sup] = await Promise.all([call('GET', `/api/projects/${encodeURIComponent(state.current)}`), call('GET', '/api/supervisor').catch(() => null)])
-    renderProject()
-    if (state.selected) renderDrawer(state.selected)
+    if (!wanted) await renderHome()
+    else {
+      const [view, sup] = await Promise.all([call('GET', `/api/projects/${encodeURIComponent(wanted)}`), call('GET', '/api/supervisor').catch(() => null)])
+      if (state.current === wanted) {
+        state.view = view
+        state.sup = sup
+        // An open menu would close under the person using it.
+        if (document.activeElement?.tagName !== 'SELECT') {
+          renderProject()
+          if (state.selected) renderDrawer(state.selected, false)
+        }
+      }
+    }
+    stamp()
   } catch (e) {
-    $('#main').replaceChildren(el('section', { class: 'empty' }, `Could not load project: ${e.message}`))
+    // Keep what is on screen; only say that it is old.
+    stamp(e.message)
+    if (state.current && !state.view) $('#main').replaceChildren(el('section', { class: 'empty' }, `Could not load project: ${e.message}`))
   } finally {
     state.loading = false
+    if (state.again) { state.again = false; refresh() }
   }
 }
 
@@ -107,7 +146,7 @@ function renderProject() {
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
   const stats = el('div', { class: 'stats' }, ...Object.entries(STATUS).filter(([k]) => k !== 'closed').map(([k, label]) =>
     el('div', { class: 'stat' }, el('span', { class: 'dot', style: `--c:${cssVar(k)}` }, label), el('b', {}, (v.counts[k] || 0) + (k === 'done' ? v.counts.closed || 0 : 0)))))
-  $('#main').replaceChildren(head, renderSupervisor(p.id), renderDecisions(v), stats, renderGraph(v), renderDocs(p.id), renderRunLog(p))
+  redraw($('#main'), () => $('#main').replaceChildren(head, renderSupervisor(p.id), renderDecisions(v), stats, renderGraph(v), renderDocs(p.id), renderRunLog(p)))
 }
 
 // Documents are fetched once per project and the same node is reused, so the 5s refresh keeps
@@ -191,9 +230,9 @@ function runControls(p) {
 function questionView(t, compact) {
   const q = t.question
   if (!q) return null
-  const text = el('input', { type: 'text', placeholder: 'Type an answer…', class: 'answer' })
+  const text = el('input', { type: 'text', placeholder: 'Type an answer…', class: 'answer', 'data-keep': `answer:${t.id}${compact ? '' : ':drawer'}` })
   const send = async (answer) => {
-    try { await call('POST', `/api/tickets/${t.id}/answer`, { answer }); toast(`${t.id}: answered`) } catch (e) { toast(e.message) }
+    try { await call('POST', `/api/tickets/${t.id}/answer`, { answer }); clean(text); text.value = ''; toast(`${t.id}: answered`) } catch (e) { toast(e.message) }
     refresh()
   }
   return el('div', { class: 'decision' },
@@ -247,10 +286,15 @@ function renderSupervisor(projectId) {
   if (!sup) return el('section', { class: 'sup muted' }, 'Supervisor status unavailable')
   const s = sup.status
   const pill = !sup.running ? ['stopped', 'var(--s-blocked)'] : s.paused ? ['paused', 'var(--s-needs_input)'] : ['running', 'var(--s-done)']
-  const max = el('input', { type: 'number', min: 1, max: 32, value: sup.settings.maxAgents, 'aria-label': 'Max agents', class: 'num' })
-  const auto = el('input', { type: 'checkbox', checked: sup.settings.autoStart, 'aria-label': 'Auto-start ready tickets' })
+  const max = el('input', { type: 'number', min: 1, max: 32, value: sup.settings.maxAgents, 'aria-label': 'Max agents', class: 'num', 'data-keep': 'sup-max' })
+  const auto = el('input', { type: 'checkbox', checked: sup.settings.autoStart, 'aria-label': 'Auto-start ready tickets', 'data-keep': 'sup-auto' })
   const save = async () => {
-    try { await call('POST', '/api/supervisor/config', { maxAgents: Number(max.value), autoStart: auto.checked }); toast('Supervisor settings saved') } catch (e) { toast(e.message) }
+    try {
+      await call('POST', '/api/supervisor/config', { maxAgents: Number(max.value), autoStart: auto.checked })
+      clean(max, auto)
+      state.settingsNode = null
+      toast(`Saved: up to ${max.value} agents, auto-start ${auto.checked ? 'on' : 'off'}`)
+    } catch (e) { toast(e.message) }
     refresh()
   }
   const agents = (s?.agents ?? []).filter((a) => a.project === projectId)
@@ -316,7 +360,7 @@ function renderGraph(v, onOpen = renderDrawer) {
     }
     svg.append(g)
   }
-  return el('div', { class: 'graph-wrap' }, svg)
+  return el('div', { class: 'graph-wrap', 'data-keep': `graph:${v.project.id}` }, svg)
 }
 
 async function quickAction(t) {
@@ -331,15 +375,16 @@ async function quickAction(t) {
   refresh()
 }
 
-function renderDrawer(id) {
+function renderDrawer(id, repaint = true) {
   state.selected = id
   const t = state.view?.tickets.find((x) => x.id === id)
   const d = $('#drawer')
   if (!t) return (d.hidden = true)
   d.hidden = false
   const pct = t.contextPct
-  const prompt = el('textarea', { placeholder: 'Custom prompt for this ticket\'s agent (blank = re-run current stage)' })
-  d.replaceChildren(
+  const prompt = el('textarea', { 'data-keep': `prompt:${id}`, placeholder: 'Custom prompt for this ticket\'s agent (blank = re-run current stage)' })
+  d.dataset.keep = 'drawer'
+  redraw($('.shell'), () => d.replaceChildren(
     el('div', { class: 'row', style: 'justify-content:space-between;margin:0' }, el('span', { class: 'dot', style: `--c:${t.color}` }, STATUS[t.status]), el('button', { class: 'btn', on: { click: () => { state.selected = null; d.hidden = true; renderProject() } } }, 'Close')),
     el('h3', {}, t.id), el('div', {}, t.title),
     el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'Linear'), t.prUrl ? ' · ' : '', t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : '', ` · ${t.linearState}`),
@@ -368,8 +413,9 @@ function renderDrawer(id) {
       el('button', { class: 'btn', disabled: !t.hasTerminal, on: { click: async () => { await call('POST', `/api/tickets/${t.id}/act`, { prompt: '/compact' }); toast('Compacting') } } }, 'Compact'),
       t.status === 'done' && t.hasWorkspace ? el('button', { class: 'btn', on: { click: () => quickAction(t) } }, 'Close workspace') : null),
     renderHistory(t)
-  )
-  renderProject()
+  ))
+  // Opening a ticket highlights it in the tree; a refresh has just drawn the tree already.
+  if (repaint) renderProject()
 }
 
 function linearLink(p) {
@@ -404,16 +450,18 @@ async function post(path, body, done) {
 }
 
 async function renderSettings() {
-  if (state.settingsNode) return state.settingsNode
   const [agents, sup] = await Promise.all([call('GET', '/api/agents'), call('GET', '/api/supervisor')])
   const s = agents.settings
+  // Rebuild when settings changed elsewhere (command line, plugin), unless there are unsaved edits.
+  const signature = JSON.stringify([s.order, s.strategy, s.maxPerProvider, s.switchAtPct, s.codexModel, s.cursorModel, s.models, sup.settings])
+  if (state.settingsNode && (state.settingsNode.dataset.signature === signature || state.settingsNode.querySelector('[data-dirty]'))) return state.settingsNode
   const byId = Object.fromEntries(agents.agents.map((a) => [a.id, a]))
   const order = [...s.order, ...agents.agents.map((a) => a.id).filter((a) => !s.order.includes(a))]
   const on = new Set(s.order)
   const list = el('ol', { class: 'agentlist' })
   const drawList = () => list.replaceChildren(...order.map((id, i) => {
     const box = el('input', { type: 'checkbox', checked: on.has(id), on: { change: () => (box.checked ? on.add(id) : on.delete(id)) } })
-    const move = (by) => () => { order.splice(i + by, 0, ...order.splice(i, 1)); drawList() }
+    const move = (by) => () => { order.splice(i + by, 0, ...order.splice(i, 1)); list.dataset.dirty = '1'; drawList() }
     const a = byId[id]
     return el('li', {}, el('label', {}, box, ` ${a.label}`),
       el('span', { class: 'muted' }, `${a.pct != null ? ` ${a.pct}% used` : ''}${a.unavailable ? ` · ${a.unavailable}` : ' · available'}`),
@@ -435,6 +483,7 @@ async function renderSettings() {
       await call('POST', '/api/supervisor/config', { maxAgents: Number(maxAgents.value), autoStart: auto.checked })
       await call('POST', '/api/agents', { order: order.filter((a) => on.has(a)), strategy: strategy.value, maxPerProvider: per.value, switchAtPct: at.value, codexModel: codex.value.trim(), cursorModel: cursor.value.trim(), models: Object.fromEntries(Object.entries(models).map(([k, n]) => [k, n.value.trim()])) })
       toast('Settings saved')
+      clean(...state.settingsNode.querySelectorAll('[data-dirty]'))
       state.settingsNode = null
     } catch (e) { toast(e.message) }
     refresh()
@@ -446,6 +495,9 @@ async function renderSettings() {
       el('div', { class: 'fields' }, field('How tickets share agents', strategy), field('Tickets in parallel (total)', maxAgents), field('Tickets per agent', per), field('Stop giving an agent tickets at % usage', at), field('Start ready tickets automatically', auto)),
       el('div', { class: 'fields' }, field('Codex model', codex), field('Cursor model', cursor), fold('models', 'Claude model per stage', el('div', { class: 'fields' }, ...agents.stages.map((st) => field(st.label, models[st.id])))))),
     el('div', { class: 'row' }, el('button', { class: 'btn primary', on: { click: save } }, 'Save settings'))))
+  state.settingsNode.dataset.signature = signature
+  // Every field counts as an unsaved edit once touched.
+  state.settingsNode.querySelectorAll('input, select').forEach((n, i) => (n.dataset.keep = `setting:${i}`))
   return state.settingsNode
 }
 
@@ -459,7 +511,7 @@ function ticketRow(p, t, agents) {
   let action = null
   if (t.status === 'ready' || t.status === 'blocked') {
     const pin = agents.settings.pins[t.id] ?? ''
-    const pick = el('select', { 'aria-label': `Agent for ${t.id}`, on: { change: () => post(`/api/tickets/${t.id}/agent`, { agent: pick.value }, `${t.id}: ${pick.value ? `will use ${PROVIDER[pick.value]}` : 'agent chosen automatically'}`) } },
+    const pick = el('select', { 'aria-label': `Agent for ${t.id}`, on: { change: () => (pick.blur(), post(`/api/tickets/${t.id}/agent`, { agent: pick.value }, `${t.id}: ${pick.value ? `will use ${PROVIDER[pick.value]}` : 'agent chosen automatically'}`)) } },
       el('option', { value: '', selected: !pin }, 'Auto'), ...agents.settings.order.map((a) => el('option', { value: a, selected: pin === a }, PROVIDER[a])))
     action = el('span', {}, pick, t.status === 'ready' ? el('button', { class: 'btn sm primary', on: { click: () => post(`/api/tickets/${t.id}/start`, {}, `${t.id}: started`) } }, '▶ Start') : null)
   } else if (t.status !== 'done' && t.status !== 'closed') {
@@ -498,7 +550,7 @@ function projectCard(v, agents) {
       el('span', { class: 'muted' }, ` · ${v.counts.running || 0} running · ${v.counts.ready || 0} ready · ${v.counts.blocked || 0} waiting${v.counts.needs_input ? ` · ${v.counts.needs_input} need input` : ''}${v.counts.failed ? ` · ${v.counts.failed} failed` : ''}`),
       el('div', { class: 'meter big' }, el('i', { style: `width:${pct}%` }))),
     fold(`tree:${p.id}`, 'Dependency tree', renderGraph(v, (id) => { location.hash = `${p.id}/ticket/${id}` })),
-    el('div', { class: 'tablewrap' }, el('table', { class: 'tickets' },
+    el('div', { class: 'tablewrap', 'data-keep': `table:${p.id}` }, el('table', { class: 'tickets' },
       el('thead', {}, el('tr', {}, ...['Ticket', 'Title', 'Status', 'Stage', 'Agent', 'PR', ''].map((h) => el('th', {}, h)))),
       el('tbody', {}, ...rows.map((t) => ticketRow(p, t, agents))))))
 }
@@ -523,7 +575,8 @@ function drawHome() {
   const home = state.home
   if (!home || state.current) return
   // Do not pull a menu or a field out from under the person using it.
-  if (['SELECT', 'INPUT'].includes(document.activeElement?.tagName) && $('#main').contains(document.activeElement)) return
+  const focused = document.activeElement
+  if (focused?.tagName === 'SELECT' && focused.closest('.card-project')) return
   const { projects, agents, sup, settings } = home
   const s = sup.status
   const head = el('div', { class: 'phead' }, el('div', {}, el('h1', {}, 'Software Factory'),
@@ -531,11 +584,20 @@ function drawHome() {
       s ? ` · agents ${s.active}/${s.maxAgents}` : '', ...agents.agents.filter((a) => !a.unavailable || a.pct).map((a) => ` · ${a.label} ${a.pct ?? '?'}%`))),
     sup.running ? null : el('button', { class: 'btn primary', on: { click: () => post('/api/supervisor/start', {}, 'Supervisor started in Orca') } }, '▶ Start supervisor'))
   const running = [...projects].sort((a, b) => (b.run?.state === 'running') - (a.run?.state === 'running'))
-  $('#main').replaceChildren(head, settings, ...running.map((p) => {
+  const cards = running.map((p) => {
     const v = state.views.get(p.id)
     if (!v) return el('section', { class: 'sup card-project' }, el('h2', {}, p.name), el('div', { class: 'muted' }, 'Loading tickets from Linear…'))
     return v.error ? el('section', { class: 'sup' }, `${p.name}: ${v.error}`) : projectCard(v, agents)
-  }))
+  })
+  const main = $('#main')
+  redraw(main, () => {
+    // The settings panel stays where it is, so nothing in it loses focus or its place.
+    if (settings.parentNode === main) {
+      for (const n of [...main.children]) if (n !== settings) n.remove()
+      main.prepend(head)
+      main.append(...cards)
+    } else main.replaceChildren(head, settings, ...cards)
+  })
 }
 
 async function renderHome() {

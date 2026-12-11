@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --no-warnings=ExperimentalWarning
 // Entry point: wires real adapters into the CLI. All logic lives in src/.
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -20,9 +20,18 @@ const linear = new Linear(cfg, realRunner, undefined, undefined, join(store.root
 const deps: Deps = { cfg, run: realRunner, store, linear, orca: new Orca(cfg, realRunner), factoryRoot }
 const io = { out: (s: string) => process.stdout.write(s + '\n'), err: (s: string) => process.stderr.write(s + '\n'), env: process.env }
 
+// Re-read Linear for each project in a child process, so the web server itself never waits on it.
+const keepFresh = async (): Promise<void> => {
+  for (const p of store.listProjects()) {
+    await new Promise((done) => execFile(process.execPath, ['--no-warnings=ExperimentalWarning', fileURLToPath(import.meta.url), 'graph', p.id], { timeout: 5 * 60_000 }, done))
+  }
+  setTimeout(keepFresh, 60_000)
+}
+
 const listen = (d: Deps, port: number) => {
   createActionCenter(d, join(d.factoryRoot, 'web')).listen(port, d.cfg.server.host, () => {
     process.stdout.write(`Action Center on http://${d.cfg.server.host}:${port}\n`)
+    keepFresh()
   })
 }
 

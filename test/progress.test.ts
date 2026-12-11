@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { projectDocs } from '../src/docs.ts'
 import { bootstrapProject } from '../src/factory.ts'
@@ -36,4 +37,14 @@ test('marker files say where the project and each ticket stand', () => {
   // a project with no titles or run state saved still gets a marker
   d.store.updateProject('p1', (p) => ({ ...p, run: undefined, tree: { levels: [['SRI-9']], blockedBy: {} } }))
   assert.match(readFileSync(writeProgress(d, 'p1')!, 'utf8'), /Run: not started[\s\S]*SRI-9 {2}— ready to start/)
+})
+
+test('a marker that cannot be written is reported, and the tick carries on', () => {
+  const d = makeDeps()
+  d.world.projects.push({ id: 'p1', name: 'Demo', url: 'u', description: 'd', state: 'started' })
+  bootstrapProject(d, { id: 'p1', name: 'Demo', statusType: 'started' }, { launchPlanner: false })
+  d.store.updateProject('p1', (p) => ({ ...p, run: { state: 'paused', runs: 1, log: [] }, tree: { levels: [['SRI-1']], blockedBy: {} } }))
+  writeFileSync(join(d.store.root, 'progress'), 'in the way')
+  const r = superviseTick(d, { now: () => 1, readRateLimit: () => null, readCodexLimit: () => null })
+  assert.ok(r.events.some((e) => e.kind === 'error' && e.project === 'p1'))
 })

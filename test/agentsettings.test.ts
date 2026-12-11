@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { Linear } from '../src/linear.ts'
 import { agentSettings, pinAgent, setAgentSettings, tuned } from '../src/agentsettings.ts'
 import { validateConfig, defaultConfig } from '../src/config.ts'
 import { runCli } from '../src/cli.ts'
@@ -87,4 +90,51 @@ test('API and CLI: read and change agent settings; project Linear link', async (
   assert.deepEqual(agentSettings(d).pins, {})
   await assert.rejects(runCli(['agents', 'pin'], d, io, hooks), /missing ticket/)
   assert.equal(await runCli(['agents', 'pin', 'SRI-2'], d, io, hooks), 0)
+})
+
+test('page reads use cached Linear data however old, and pick up what another process saved', () => {
+  const file = join(tmp('sf-lin-'), 'cache.json')
+  let clock = 1000
+  let title = 'one'
+  let calls = 0
+  const run = () => {
+    calls++
+    return { code: 0, stderr: '', stdout: JSON.stringify({ ok: true, result: { issue: { identifier: 'SRI-1', title, state: { name: 'Todo', type: 'unstarted' }, labels: [] }, issues: [], meta: {} } }) }
+  }
+  const make = () => new Linear(defaultConfig('/x'), run, undefined, () => clock, file)
+  const web = make()
+  web.staleOk = true
+  assert.equal(web.getIssue('SRI-1').title, 'one', 'nothing cached yet: read it')
+  clock += 3_600_000
+  assert.equal(web.getIssue('SRI-1').title, 'one')
+  assert.equal(calls, 1, 'an old entry does not make a page wait')
+  title = 'two'
+  assert.equal(make().getIssue('SRI-1').title, 'two')
+  utimesSync(file, new Date(), new Date(Date.now() + 5000))
+  assert.equal(web.getIssue('SRI-1').title, 'two', 'saved by the other process')
+  writeFileSync(file, 'not json')
+  utimesSync(file, new Date(), new Date(Date.now() + 10_000))
+  assert.equal(web.getIssue('SRI-1').title, 'two')
+  assert.deepEqual(web.listProjectIssues('p'), [])
+  const before = calls
+  assert.deepEqual(web.listProjectIssues('p'), [])
+  assert.equal(calls, before)
+  const memory = new Linear(defaultConfig('/x'), run)
+  memory.staleOk = true
+  assert.equal(memory.getIssue('SRI-1').title, 'two')
+})
+
+test('agent availability is asked at most once a minute, and again after a change', () => {
+  let clock = 0
+  const cache = new ViewCache(0, () => clock)
+  let asked = 0
+  const load = () => (asked++, state())
+  cache.providers(load)
+  cache.providers(load)
+  assert.equal(asked, 1)
+  clock = 60_000
+  cache.providers(load)
+  cache.clear()
+  cache.providers(load)
+  assert.equal(asked, 3)
 })

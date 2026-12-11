@@ -115,3 +115,5 @@ select, input.model { font: inherit; background: var(--bg); color: var(--ink); b
 .agentlist { padding-left: 20px; display: grid; gap: 6px; }
 .shell.home { grid-template-columns: 1fr; }
 .shell.home .projects { display: none; }
+#stamp { font-size: 12px; }
+#stamp.bad { color: var(--s-failed); font-weight: 600; }

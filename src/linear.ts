@@ -1,7 +1,7 @@
 // Linear adapter. Issue work goes through `orca linear` (already signed in through Orca);
 // project listing with status and project creation use Linear GraphQL with the API key in
 // <home>/linear.key, because the Orca CLI has no project-create command.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
 import type { FactoryConfig } from './config.ts'
 import { runJson, type Runner } from './exec.ts'
 
@@ -91,6 +91,12 @@ export class Linear {
    */
   private readonly cache: Map<string, { at: number; value: unknown }>
   private readonly cacheFile: string | null
+  /**
+   * Serve whatever is cached however old, picking up what other processes saved. The web app sets
+   * this for page reads, so a slow Linear call never freezes it; a child process does the re-reading.
+   */
+  staleOk = false
+  private fileSeen = 0
   constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now, cacheFile: string | null = null) {
     this.cfg = cfg
     this.run = run
@@ -107,8 +113,9 @@ export class Linear {
   }
 
   private cached<T>(key: string, ttlMs: number, read: () => T): T {
+    if (this.staleOk) this.reload()
     const hit = this.cache.get(key)
-    if (hit && this.now() - hit.at < ttlMs) return hit.value as T
+    if (hit && (this.staleOk || this.now() - hit.at < ttlMs)) return hit.value as T
     let value: T
     try {
       value = read()
@@ -119,6 +126,21 @@ export class Linear {
     this.cache.set(key, { at: this.now(), value })
     this.save()
     return value
+  }
+
+  /** Take newer entries another process has saved to the cache file. */
+  private reload(): void {
+    if (!this.cacheFile) return
+    try {
+      const at = statSync(this.cacheFile).mtimeMs
+      if (at === this.fileSeen) return
+      this.fileSeen = at
+      for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.cacheFile, 'utf8')) as Record<string, { at: number; value: unknown }>)) {
+        if (!this.cache.has(k) || v.at > this.cache.get(k)!.at) this.cache.set(k, v)
+      }
+    } catch {
+      // no file yet, or one mid-write: keep what is in memory
+    }
   }
 
   /** Expire entries after a local write; they stay as a fallback if the next read fails. */
@@ -216,6 +238,11 @@ export class Linear {
   }
 
   listProjectIssues(projectId: string): LinearIssue[] {
+    // Always read afresh (new tickets matter at once), except for page reads.
+    return this.cached(`list:${projectId}`, 0, () => this.readProjectIssues(projectId))
+  }
+
+  private readProjectIssues(projectId: string): LinearIssue[] {
     const out: LinearIssue[] = []
     let cursor: string | undefined
     do {

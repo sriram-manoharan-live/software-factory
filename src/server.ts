@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path'
 import { agentSettings, pinAgent, setAgentSettings, tuned } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
-import { PROVIDER_IDS, PROVIDER_LABEL, providerState, unavailableReason } from './providers.ts'
+import { PROVIDER_IDS, PROVIDER_LABEL, providerState, unavailableReason, type ProviderState } from './providers.ts'
 import { projectDocs } from './docs.ts'
 import { handoff } from './handoff.ts'
 import { STAGE_IDS } from './config.ts'
@@ -50,6 +50,13 @@ export class ViewCache {
   }
   clear(): void {
     this.entries.clear()
+    this.agents = null
+  }
+  private agents: { at: number; state: ProviderState } | null = null
+  /** Asking each CLI whether it is signed in takes seconds, so the answer is kept for a minute. */
+  providers(load: () => ProviderState): ProviderState {
+    if (!this.agents || this.now() - this.agents.at >= 60_000) this.agents = { at: this.now(), state: load() }
+    return this.agents.state
   }
 }
 
@@ -73,7 +80,7 @@ export function api(base: Deps, cache: ViewCache, method: string, path: string, 
       cache.clear()
       setAgentSettings(base, body)
     }
-    const state = providerState(tuned(base))
+    const state = cache.providers(() => providerState(tuned(base)))
     const now = d.store.now()
     const cfg = tuned(base).cfg
     return { status: 200, body: { settings: agentSettings(base), stages: STAGES.map((s) => ({ id: s.id, label: s.label })), agents: PROVIDER_IDS.map((a) => ({ id: a, label: PROVIDER_LABEL[a], pct: state.usage[a].pct, unavailable: unavailableReason(cfg, a, state, now) })) } }
@@ -152,7 +159,7 @@ export function allowedMutation(req: Pick<IncomingMessage, 'headers'>): boolean 
   return ct.startsWith('application/json') && (!origin || origin === `http://${host}`)
 }
 
-export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCache(15_000)): Server {
+export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCache(2_000)): Server {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     try {
@@ -163,6 +170,8 @@ export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCac
       if (url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && !allowedMutation(req)) return send(res, 403, 'application/json', JSON.stringify({ error: 'cross-origin or non-JSON request refused' }))
         const body = req.method === 'POST' ? await readBody(req) : {}
+        // Pages show what is known now; actions read Linear afresh.
+        d.linear.staleOk = req.method === 'GET'
         const r = api(d, cache, req.method as string, url.pathname, body)
         return send(res, r.status, 'application/json', JSON.stringify(r.body))
       }
