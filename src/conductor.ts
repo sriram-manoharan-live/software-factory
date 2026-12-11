@@ -4,6 +4,7 @@ import { autoAnswer } from './autonomy.ts'
 import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
+import { agentSettings, tuned } from './agentsettings.ts'
 import { writeHandoffNote } from './handoff.ts'
 import { autoCloseTicket, reportStage, startReady, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
@@ -11,7 +12,7 @@ import { isPaused } from './supervisor.ts'
 import { projectPaused } from './projectrun.ts'
 import { parseQuestion, withHistory } from './question.ts'
 import { contextActionBefore, firstStage, nextStage, stageDef } from './pipeline.ts'
-import { chooseProvider, providerModel, providerPrompt, providerState, spillProvider, type ProviderId } from './providers.ts'
+import { chooseProvider, providerModel, providerPrompt, providerState, spillProvider, spreadProvider, unavailableReason, type ProviderId } from './providers.ts'
 import type { TicketRecord } from './state.ts'
 import { deriveRunningStatus, type AgentState, type TicketStatus } from './status.ts'
 
@@ -197,7 +198,8 @@ export interface TickResult {
 }
 
 /** Observe the agent, decide, and apply. turnSeen is tracked by the caller across ticks. */
-export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts: TickOptions = {}): TickResult & { turnSeen: boolean } {
+export function conductTick(base: Deps, identifier: string, turnSeen: boolean, opts: TickOptions = {}): TickResult & { turnSeen: boolean } {
+  const d = tuned(base)
   const readTokens = opts.readTokens ?? contextTokensForCwd
   const sleep = opts.sleep ?? sleepMs
   const waitMs = opts.waitMs ?? 90_000
@@ -237,14 +239,21 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   let cycleAt: ProviderId | null = null
   if (!rec.stage) {
     const state = (opts.providers ?? providerState)(d)
-    cycleAt = chooseProvider(d.cfg, state, d.store.getDoc<{ provider: ProviderId }>('rotation')?.provider ?? d.cfg.providers.order[0], now)
+    const last = d.store.getDoc<{ provider: ProviderId }>('rotation')?.provider
+    cycleAt = chooseProvider(d.cfg, state, last ?? d.cfg.providers.order[0], now)
     const load: Partial<Record<ProviderId, number>> = {}
     for (const t of d.store.listTickets()) {
       if (t.identifier === identifier || !t.stage || (t.status !== 'running' && t.status !== 'needs_input')) continue
       const p = t.launch?.provider ?? 'claude'
       load[p] = (load[p] ?? 0) + 1
     }
-    obs.provider = spillProvider(d.cfg, state, cycleAt, load, now)
+    const pin = agentSettings(d).pins[identifier]
+    if (pin && unavailableReason(d.cfg, pin, state, now) === null) {
+      obs.provider = pin
+      cycleAt = null
+    } else if (d.cfg.providers.strategy === 'spread') {
+      cycleAt = obs.provider = spreadProvider(d.cfg, state, last ?? d.cfg.providers.order.at(-1)!, load, now)
+    } else obs.provider = spillProvider(d.cfg, state, cycleAt, load, now)
   }
   let actions = decide(rec, obs, d.cfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst

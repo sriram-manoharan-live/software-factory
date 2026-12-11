@@ -1,3 +1,4 @@
+import { buildSnapshot } from './model.ts'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,7 +60,7 @@ test('snapshot carries the dependency tree and the agent cycle', () => {
   writeFileSync(join(state, 'supervisor.json'), JSON.stringify({ providers: [{ id: 'claude', pct: 90, unavailable: null }, { id: 'other', pct: null, unavailable: 'x' }] }))
   assert.equal(loadSnapshot(settings).cycle!.current, 'claude')
   writeFileSync(join(state, 'rotation.json'), JSON.stringify({ provider: 'codex' }))
-  assert.deepEqual(loadSnapshot(settings).cycle, { current: 'codex', agents: [{ id: 'claude', label: 'Claude', pct: 90, unavailable: null }, { id: 'other', label: 'other', pct: null, unavailable: 'x' }] })
+  assert.deepEqual(loadSnapshot(settings).cycle, { current: 'codex', strategy: 'cycle', agents: [{ id: 'claude', label: 'Claude', pct: 90, unavailable: null }, { id: 'other', label: 'other', pct: null, unavailable: 'x' }] })
 })
 
 test('worker: snapshot, notifications once, status bar, actions through sf', async () => {
@@ -101,6 +102,10 @@ test('worker: snapshot, notifications once, status bar, actions through sf', asy
   await assert.rejects(worker.request('sf.project', { id: 'p1', action: 'nuke' as never }), /invalid action/)
   await assert.rejects(worker.request('sf.answer', { id: '-x', answer: '1' }), /invalid ticket id/)
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8)
+  assert.deepEqual(await worker.request('sf.strategy', { strategy: 'spread' }), { ok: true, message: 'ok agents --strategy spread' })
+  assert.deepEqual(await worker.request('sf.pin', { id: 'SRI-2', agent: 'codex' }), { ok: true, message: 'ok agents pin SRI-2 codex' })
+  await assert.rejects(worker.request('sf.strategy', { strategy: 'x' }), /invalid strategy/)
+  await assert.rejects(worker.request('sf.pin', { id: 'SRI-2', agent: 'x' }), /invalid agent/)
   await assert.rejects(worker.request('sf.act', { id: 'rm -rf /' }), /invalid ticket id/)
   await assert.rejects(worker.request('sf.start', { id: '--force' }), /invalid ticket id/)
   await assert.rejects(worker.request('sf.close', { id: '' }), /invalid ticket id/)
@@ -130,4 +135,15 @@ test('worker: a refused notification is logged, not fatal', async () => {
   await worker.request('sf.snapshot')
   assert.ok(worker.logs.some((l) => l.startsWith('notify failed')))
   await worker.deactivate()
+})
+
+test('snapshot gives each project its progress and Linear link, and the agent strategy', () => {
+  const t = (identifier: string, status: 'done' | 'ready', url?: string) => ({ identifier, projectId: 'p', title: 'x', status, stages: {}, url, updatedAt: 1 })
+  const opts = { actionCenterUrl: 'http://x', compactWarnPct: 60 }
+  const one = (project: object, tickets = [t('SRI-2', 'done', 'https://linear.app/w/issue/SRI-2/t'), t('SRI-3', 'ready')]) => buildSnapshot(tickets, [{ id: 'p', name: 'P', ...project }], opts, null, [{ id: 'claude', pct: 1, unavailable: null }], 'spread')
+  const local = one({ summaryTicket: 'SRI-1' })
+  assert.deepEqual([local.projects[0].done, local.projects[0].total, local.projects[0].linearUrl], [1, 2, 'https://linear.app/w/issue/SRI-1'])
+  assert.equal(local.cycle!.strategy, 'spread')
+  assert.equal(one({ url: 'https://linear.app/w/project/p' }).projects[0].linearUrl, 'https://linear.app/w/project/p')
+  assert.equal(one({ summaryTicket: 'SRI-1', tree: { levels: [['a', 'b', 'c']], blockedBy: {} } }, []).projects[0].linearUrl, null)
 })

@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { agentSettings, pinAgent, setAgentSettings, tuned } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
+import { PROVIDER_IDS, PROVIDER_LABEL, providerState, unavailableReason } from './providers.ts'
 import { projectDocs } from './docs.ts'
 import { handoff } from './handoff.ts'
 import { STAGE_IDS } from './config.ts'
@@ -22,6 +24,13 @@ const ID = /^[A-Za-z0-9_.-]+$/
 export interface ApiResponse {
   status: number
   body: unknown
+}
+
+/** A project's page in Linear; a factory-only project links to its summary ticket instead. */
+export function linearUrl(p: { url?: string; summaryTicket?: string }, tickets: { url?: string }[]): string | null {
+  if (p.url) return p.url
+  const any = tickets.find((t) => t.url?.includes('/issue/'))?.url
+  return any && p.summaryTicket ? any.replace(/\/issue\/.*$/, `/issue/${p.summaryTicket}`) : null
 }
 
 export class ViewCache {
@@ -45,7 +54,8 @@ export class ViewCache {
 }
 
 /** Route one API call. Pure apart from what the factory verbs do. */
-export function api(d: Deps, cache: ViewCache, method: string, path: string, body: Record<string, unknown>): ApiResponse {
+export function api(base: Deps, cache: ViewCache, method: string, path: string, body: Record<string, unknown>): ApiResponse {
+  const d = tuned(base)
   const parts = path.split('/').filter(Boolean) // ['api', ...]
   const [, res, id, verb] = parts
   if (id !== undefined && !ID.test(id)) return { status: 400, body: { error: 'invalid id' } }
@@ -54,9 +64,22 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
       status: 200,
       body: d.store.listProjects().map((p) => {
         const tickets = d.store.listTickets(p.id)
-        return { ...p, active: tickets.filter((t) => ['running', 'needs_input', 'failed'].includes(t.status)).length, needsInput: tickets.filter((t) => t.status === 'needs_input').length, done: tickets.filter((t) => t.status === 'done' || t.status === 'closed').length }
+        return { ...p, linearUrl: linearUrl(p, tickets), active: tickets.filter((t) => ['running', 'needs_input', 'failed'].includes(t.status)).length, needsInput: tickets.filter((t) => t.status === 'needs_input').length, done: tickets.filter((t) => t.status === 'done' || t.status === 'closed').length }
       })
     }
+  }
+  if (res === 'agents' && !id) {
+    if (method === 'POST') {
+      cache.clear()
+      setAgentSettings(base, body)
+    }
+    const state = providerState(tuned(base))
+    const now = d.store.now()
+    const cfg = tuned(base).cfg
+    return { status: 200, body: { settings: agentSettings(base), stages: STAGES.map((s) => ({ id: s.id, label: s.label })), agents: PROVIDER_IDS.map((a) => ({ id: a, label: PROVIDER_LABEL[a], pct: state.usage[a].pct, unavailable: unavailableReason(cfg, a, state, now) })) } }
+  }
+  if (method === 'POST' && res === 'tickets' && id && verb === 'agent') {
+    return { status: 200, body: pinAgent(base, id, typeof body.agent === 'string' && body.agent ? body.agent : null) }
   }
   if (method === 'GET' && res === 'projects' && id && verb === 'docs') return { status: 200, body: { docs: projectDocs(d, id) } }
   if (method === 'GET' && res === 'projects' && id && !verb) return { status: 200, body: cache.get(id, () => projectView(d, id)) }
@@ -68,7 +91,7 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
       const status = d.store.getDoc<SupervisorStatus>('supervisor')
       const fresh = status !== null && d.store.now() - status.beat < 3 * d.cfg.supervisor.tickMs
       const rotation = d.store.getDoc<{ provider: string }>('rotation')?.provider ?? d.cfg.providers.order[0]
-      return { status: 200, body: { running: fresh, status, settings: settings(d), cycle: { current: rotation, order: d.cfg.providers.order, switchAtPct: d.cfg.providers.switchAtPct }, limits: { sessionPausePct: d.cfg.supervisor.sessionPausePct, weeklyPausePct: d.cfg.supervisor.weeklyPausePct } } }
+      return { status: 200, body: { running: fresh, status, settings: settings(d), cycle: { current: rotation, strategy: d.cfg.providers.strategy, order: d.cfg.providers.order, switchAtPct: d.cfg.providers.switchAtPct }, limits: { sessionPausePct: d.cfg.supervisor.sessionPausePct, weeklyPausePct: d.cfg.supervisor.weeklyPausePct } } }
     }
     if (method === 'POST' && id === 'start') return { status: 200, body: { terminal: startSupervisorPane(d) } }
     if (method === 'POST' && id === 'config') {

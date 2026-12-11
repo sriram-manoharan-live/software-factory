@@ -148,6 +148,12 @@ Action Center shows it on every project page, where you can change the agent cap
 
 - **Agent cap:** `supervisor.maxAgents` (default 3, editable live). Ready tickets are started
   automatically, one per tick and `minStartGapMs` apart, so agents don't all hit the API at once.
+- **Home page** (http://127.0.0.1:4777): every project with its Linear and GitHub links, dependency tree, run
+  controls, and a table of what each ticket is doing, at which stage, on which agent. The Action Center tab is the
+  per-project view.
+- **Agent configuration** (on the home page, or `sf agents`): which agents and in what order, tickets per agent,
+  the switch percentage, models, and `strategy`: `cycle` (one agent until it fills) or `spread` (parallel tickets use
+  different agents). A ticket that has not started can be given a specific agent (`sf agents pin <ID> codex`).
 - **Where things stand:** every tick it rewrites marker files under `~/.software-factory/state/progress/<project>/`:
   `PROJECT.md` (done, running, ready, waiting, by dependency level) and one `<ticket>.md` each. The project page
   shows `PROJECT.md` as **Where it stands**.

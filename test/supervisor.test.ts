@@ -655,7 +655,7 @@ test('api: supervisor status, start and live config', () => {
   const d = seeded()
   const c = new ViewCache(0)
   let r = api(d, c, 'GET', '/api/supervisor', {})
-  assert.deepEqual(r.body, { running: false, status: null, settings: { maxAgents: 3, autoStart: true }, cycle: { current: 'claude', order: ['claude', 'cursor', 'codex'], switchAtPct: 95 }, limits: { sessionPausePct: 95, weeklyPausePct: 95 } })
+  assert.deepEqual(r.body, { running: false, status: null, settings: { maxAgents: 3, autoStart: true }, cycle: { current: 'claude', strategy: 'cycle', order: ['claude', 'cursor', 'codex'], switchAtPct: 95 }, limits: { sessionPausePct: 95, weeklyPausePct: 95 } })
   superviseTick(d, { now: () => d.store.now(), readRateLimit: noRate })
   r = api(d, c, 'GET', '/api/supervisor', {})
   assert.equal((r.body as { running: boolean }).running, true)

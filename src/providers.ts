@@ -72,7 +72,9 @@ export function unavailableReason(cfg: FactoryConfig, id: ProviderId, s: Provide
  */
 export function chooseProvider(cfg: FactoryConfig, s: ProviderState, current: ProviderId, now: number): ProviderId {
   const { order } = cfg.providers
+  // An agent switched off on the dashboard is not "current" any more.
   const at = Math.max(0, order.indexOf(current))
+  if (!order.includes(current)) current = order[0]
   return [...order.slice(at), ...order.slice(0, at)].find((id) => unavailableReason(cfg, id, s, now) === null) ?? current
 }
 
@@ -87,6 +89,17 @@ export function spillProvider(cfg: FactoryConfig, s: ProviderState, current: Pro
   const room = (id: ProviderId) => (load[id] ?? 0) < maxPerProvider
   if (room(current)) return current
   return [...order.slice(at + 1), ...order.slice(0, at)].find((id) => room(id) && unavailableReason(cfg, id, s, now) === null) ?? current
+}
+
+/**
+ * `spread`: the usable agent running the fewest tickets, so parallel tickets use different ones;
+ * ties go to the next one round the cycle after `last`. With none free, as `spillProvider`.
+ */
+export function spreadProvider(cfg: FactoryConfig, s: ProviderState, last: ProviderId, load: Partial<Record<ProviderId, number>>, now: number): ProviderId {
+  const { order, maxPerProvider } = cfg.providers
+  const at = order.indexOf(last) + 1
+  const free = [...order.slice(at), ...order.slice(0, at)].filter((id) => (load[id] ?? 0) < maxPerProvider && unavailableReason(cfg, id, s, now) === null)
+  return free.sort((a, b) => (load[a] ?? 0) - (load[b] ?? 0))[0] ?? chooseProvider(cfg, s, last, now)
 }
 
 /** Whether any provider other than `except` could take over. */
@@ -132,7 +145,7 @@ export function providerPrompt(id: ProviderId, ticket: string, stage: StageId, f
 export function providerState(d: Pick<Deps, 'cfg' | 'run' | 'orca' | 'store'>): ProviderState {
   const installed: Partial<Record<ProviderId, boolean>> = {}
   const signedIn: Partial<Record<ProviderId, boolean>> = {}
-  for (const id of d.cfg.providers.order) {
+  for (const id of PROVIDER_IDS) {
     const cmd = providerCommand(d.cfg, id, d.run)
     installed[id] = cmd !== null
     // Codex's own CLI is the ground truth, run as agents run it (with Orca's managed CODEX_HOME).

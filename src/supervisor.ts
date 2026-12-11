@@ -6,6 +6,7 @@
 import { interactive } from './autonomy.ts'
 import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
+import { tuned } from './agentsettings.ts'
 import { writeProgress } from './progress.ts'
 import { apiErrorForCwd, codexLimitForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
@@ -132,7 +133,8 @@ export interface TickReport {
   events: SupervisorEvent[]
 }
 
-export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
+export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
+  const d = tuned(base)
   const now = (opts.now ?? Date.now)()
   const readRateLimit = opts.readRateLimit ?? rateLimitForCwd
   const prev = d.store.getDoc<SupervisorStatus>('supervisor')

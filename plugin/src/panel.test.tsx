@@ -13,7 +13,7 @@ function host(ctx: unknown = { workspaceId: 'w2', branch: 'sf/sri-2-build-the-ap
   const h = mockHost({
     capabilities: CAPS,
     results: { 'workspace.readContext': ctx },
-    requests: { 'sf.snapshot': () => snapshot, 'sf.act': reply('act'), 'sf.start': reply('start'), 'sf.close': reply('close'), 'sf.answer': reply('answer'), 'sf.project': reply('project') }
+    requests: { 'sf.snapshot': () => snapshot, 'sf.act': reply('act'), 'sf.start': reply('start'), 'sf.close': reply('close'), 'sf.answer': reply('answer'), 'sf.project': reply('project'), 'sf.pin': reply('pin'), 'sf.strategy': reply('strategy') }
   })
   return { h, sent }
 }
@@ -184,4 +184,31 @@ test('a ticket done outside the pipeline says so instead of 0/13', async () => {
   await view.post('sf.changed', { ...snapshot, tickets: [{ ...outside, status: 'ready', label: 'Ready', progress: 'not started' }] })
   assert.ok(view.find({ text: 'The pipeline has not started for this ticket.' }))
   await view.unmount()
+})
+
+test('home controls: spread agents, pick a ticket agent, project progress and Linear link', async () => {
+  const withAgents = {
+    ...snapshot,
+    cycle: { current: 'claude', strategy: 'cycle', agents: [{ id: 'claude', label: 'Claude', pct: 1, unavailable: null }, { id: 'cursor', label: 'Cursor', pct: null, unavailable: 'not installed' }] },
+    projects: snapshot.projects.map((p) => (p.id === 'p1' ? { ...p, linearUrl: 'https://linear.app/x/project/p1' } : p))
+  }
+  const sent: Record<string, unknown[]> = { pin: [], strategy: [] }
+  const record = (k: string) => (input: unknown) => { sent[k].push(input); return { ok: true, message: k } }
+  const h = mockHost({ capabilities: CAPS, requests: { 'sf.snapshot': () => withAgents, 'sf.pin': record('pin'), 'sf.strategy': record('strategy') } })
+  const view = await mount(panel, { host: h })
+  await view.press({ text: 'Spread across agents: off' })
+  assert.deepEqual(sent.strategy.at(-1), { strategy: 'spread' })
+  await view.post('sf.changed', { ...withAgents, cycle: { ...withAgents.cycle, strategy: 'spread' } })
+  await view.press({ text: 'Spread across agents: on' })
+  assert.deepEqual(sent.strategy.at(-1), { strategy: 'cycle' })
+  assert.ok(view.find({ label: /of \d+ done/ }) ?? view.find({ text: /of \d+ done/ }))
+  await view.press({ text: 'Linear' })
+  await view.press({ text: 'Home & settings' })
+  await view.post('sf.changed', { ...withAgents, tickets: snapshot.tickets.filter((x) => x.id === 'SRI-4') })
+  await view.press({ text: /SRI-4 Wire the UI/ })
+  await view.press({ text: 'Start on Claude' })
+  assert.deepEqual(sent.pin.at(-1), { id: 'SRI-4', agent: 'claude' })
+  await view.press({ text: 'Start on any agent' })
+  assert.deepEqual(sent.pin.at(-1), { id: 'SRI-4', agent: 'auto' })
+  assert.equal(view.find({ text: 'Start on Cursor' }), null)
 })

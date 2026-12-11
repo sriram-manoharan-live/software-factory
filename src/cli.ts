@@ -1,4 +1,5 @@
 // `sf` command dispatcher. Every verb is deterministic; agents call these instead of improvising.
+import { pinAgent, setAgentSettings } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
 import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -78,6 +79,8 @@ Tickets
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf handoff <ID> [claude|codex|cursor]  Move a ticket to another agent (no agent: just write the note)
   sf project add <id> <ID...>       Add existing Linear tickets to a project's dependency tree
+  sf agents [--strategy cycle|spread] [--order claude,codex] [--per-agent <n>] [--switch-at <pct>]
+  sf agents pin <ID> claude|codex|cursor|auto   Choose the agent a ticket starts on
   sf interact <project> [on|off]    Make a project's agents wait for your answers (default: they decide)
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
   sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
@@ -389,6 +392,19 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       return 0
     }
 
+    case 'agents': {
+      const patch = {
+        ...(typeof flags.strategy === 'string' ? { strategy: flags.strategy } : {}),
+        ...(typeof flags.order === 'string' ? { order: flags.order.split(',') } : {}),
+        ...(typeof flags['per-agent'] === 'string' ? { maxPerProvider: flags['per-agent'] } : {}),
+        ...(typeof flags['switch-at'] === 'string' ? { switchAtPct: flags['switch-at'] } : {})
+      }
+      if (sub === 'pin') pinAgent(d, need(rest[0], 'ticket'), rest[1] && rest[1] !== 'auto' ? rest[1] : null)
+      const now = setAgentSettings(d, patch)
+      io.out(`strategy: ${now.strategy} · agents: ${now.order.join(' → ')} · ${now.maxPerProvider} per agent · switch at ${now.switchAtPct}%`)
+      for (const [t, a] of Object.entries(now.pins)) io.out(`${t} → ${a}`)
+      return 0
+    }
     case 'interact': {
       return interactCommand(d, [sub, ...rest].filter(Boolean) as string[], io.out)
     }

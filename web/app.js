@@ -3,7 +3,7 @@ const STATUS = {
   blocked: 'Blocked', ready: 'Ready', running: 'Running', needs_input: 'Needs input', failed: 'Failed', done: 'Done', closed: 'Closed'
 }
 const SVG = 'http://www.w3.org/2000/svg'
-const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null, focusStage: null }
+const state = { projects: [], current: null, view: null, selected: null, pipeline: null, sup: null, focusStage: null, agents: null, open: new Set(), settingsNode: null, home: null, views: new Map(), viewsLoading: false }
 const PROVIDER = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' }
 const agentLabel = (provider, model) => `${PROVIDER[provider] ?? provider ?? '?'}${model ? ` · ${String(model).replace('claude-', '')}` : ''}`
 
@@ -62,7 +62,9 @@ async function loadProjects() {
 }
 
 async function openProject(id, route = {}) {
+  if (state.current !== id) { state.view = null; state.selected = null; $('#drawer').hidden = true }
   state.current = id
+  markTab()
   state.focusStage = route.stage ?? null
   if (route.ticket) state.selected = route.ticket
   const want = route.ticket ? `${id}/ticket/${route.ticket}` : route.stage ? `${id}/stage/${route.stage}` : id
@@ -74,9 +76,10 @@ async function openProject(id, route = {}) {
 
 async function refresh() {
   // A project view can take seconds to build (Linear calls); never stack refreshes on top of one.
-  if (!state.current || state.loading) return
+  if (state.loading) return
   state.loading = true
   try {
+    if (!state.current) return await renderHome()
     ;[state.view, state.sup] = await Promise.all([call('GET', `/api/projects/${encodeURIComponent(state.current)}`), call('GET', '/api/supervisor').catch(() => null)])
     renderProject()
     if (state.selected) renderDrawer(state.selected)
@@ -94,7 +97,7 @@ function renderProject() {
     el('div', {}, el('h1', {}, p.name),
       el('div', { class: 'muted' }, ...[
         p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, p.repo) : 'no repo yet',
-        p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'Linear project') : null,
+        linearLink(p),
         `${v.levels.length} stage${v.levels.length === 1 ? '' : 's'} · ${v.tickets.length} ticket${v.tickets.length === 1 ? '' : 's'}`
       ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
@@ -263,7 +266,7 @@ function renderSupervisor(projectId) {
     s?.paused ? el('div', { class: 'callout' }, `Paused: ${s.pauseReason}${s.pauseUntil ? ` until ${fmtTime(s.pauseUntil)}` : ''}. Running stages finish; new stages and starts wait.`) : null,
     el('div', { class: 'sup-grid' },
       el('div', {}, meter('Claude session', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Claude weekly', s?.usage?.weeklyPct, sup.limits.weeklyPausePct),
-        el('div', { class: 'muted', style: 'margin-top:8px' }, `Agent cycle for new tickets · now ${PROVIDER[sup.cycle.current] ?? sup.cycle.current} · moves on at ${sup.cycle.switchAtPct}% usage`),
+        el('div', { class: 'muted', style: 'margin-top:8px' }, sup.cycle.strategy === 'spread' ? `Parallel tickets are spread across agents · limit ${sup.cycle.switchAtPct}% usage` : `Agent cycle for new tickets · now ${PROVIDER[sup.cycle.current] ?? sup.cycle.current} · moves on at ${sup.cycle.switchAtPct}% usage`),
         el('div', { class: 'row', style: 'margin-top:4px' }, ...(s?.providers ?? []).map((p, i) => el('span', { class: `pill ${p.unavailable ? 'off' : 'on'}`, title: p.unavailable ?? 'available' },
           `${i + 1}. ${PROVIDER[p.id] ?? p.id}${p.pct != null ? ` ${p.pct}%` : ''}${p.unavailable ? ` — ${p.unavailable}` : ' ✓'}`)))),
       el('div', {}, el('div', { class: 'muted' }, `Agents in this project (${agents.length})`),
@@ -275,7 +278,7 @@ function renderSupervisor(projectId) {
         events.length ? el('ul', { class: 'events' }, ...events.map((e) => el('li', {}, el('span', { class: 'muted' }, `${fmtTime(e.at)} `), el('b', {}, e.kind), ` ${e.message}`))) : el('div', { class: 'muted' }, 'nothing yet'))))
 }
 
-function renderGraph(v) {
+function renderGraph(v, onOpen = renderDrawer) {
   const L = v.layout
   const svg = el('svg:svg', { width: L.width, height: L.height + 20, viewBox: `0 -20 ${L.width} ${L.height + 20}`, role: 'img', 'aria-label': 'Ticket dependency tree' })
   v.levels.forEach((ids, i) => {
@@ -295,7 +298,7 @@ function renderGraph(v) {
     const n = L.nodes[t.id]
     const doneStages = t.stages.filter((s) => s.status === 'done').length
     const piped = t.stages.some((s) => s.status !== 'pending')
-    const g = el('svg:g', { class: `node${state.selected === t.id ? ' sel' : ''}`, transform: `translate(${n.x},${n.y})`, tabindex: 0, on: { click: () => renderDrawer(t.id) } })
+    const g = el('svg:g', { class: `node${state.selected === t.id ? ' sel' : ''}`, transform: `translate(${n.x},${n.y})`, tabindex: 0, on: { click: () => onOpen(t.id) } })
     g.append(
       el('svg:rect', { class: 'card', width: n.w, height: n.h, rx: 10 }),
       el('svg:rect', { width: 5, height: n.h, rx: 2.5, fill: t.color }),
@@ -369,16 +372,193 @@ function renderDrawer(id) {
   renderProject()
 }
 
+function linearLink(p) {
+  const url = p.url ?? state.projects.find((x) => x.id === p.id)?.linearUrl
+  return url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, p.url ? 'Linear project' : 'Linear summary ticket') : null
+}
+
+function markTab() {
+  $('.shell').classList.toggle('home', !state.current)
+  $('#tab-home').classList.toggle('on', !state.current)
+  $('#tab-center').classList.toggle('on', Boolean(state.current))
+}
+
+function goHome() {
+  state.current = null
+  state.selected = null
+  $('#drawer').hidden = true
+  markTab()
+  loadProjects()
+  refresh()
+}
+
+/** A <details> that stays open across the 5s refresh. */
+function fold(key, title, ...kids) {
+  const node = el('details', { open: state.open.has(key), on: { toggle: () => (node.open ? state.open.add(key) : state.open.delete(key)) } }, el('summary', {}, title), ...kids)
+  return node
+}
+
+async function post(path, body, done) {
+  try { await call('POST', path, body); toast(done) } catch (e) { toast(e.message) }
+  refresh()
+}
+
+async function renderSettings() {
+  if (state.settingsNode) return state.settingsNode
+  const [agents, sup] = await Promise.all([call('GET', '/api/agents'), call('GET', '/api/supervisor')])
+  const s = agents.settings
+  const byId = Object.fromEntries(agents.agents.map((a) => [a.id, a]))
+  const order = [...s.order, ...agents.agents.map((a) => a.id).filter((a) => !s.order.includes(a))]
+  const on = new Set(s.order)
+  const list = el('ol', { class: 'agentlist' })
+  const drawList = () => list.replaceChildren(...order.map((id, i) => {
+    const box = el('input', { type: 'checkbox', checked: on.has(id), on: { change: () => (box.checked ? on.add(id) : on.delete(id)) } })
+    const move = (by) => () => { order.splice(i + by, 0, ...order.splice(i, 1)); drawList() }
+    const a = byId[id]
+    return el('li', {}, el('label', {}, box, ` ${a.label}`),
+      el('span', { class: 'muted' }, `${a.pct != null ? ` ${a.pct}% used` : ''}${a.unavailable ? ` · ${a.unavailable}` : ' · available'}`),
+      el('span', {}, el('button', { class: 'btn sm', disabled: i === 0, title: 'Earlier', on: { click: move(-1) } }, '↑'), el('button', { class: 'btn sm', disabled: i === order.length - 1, title: 'Later', on: { click: move(1) } }, '↓')))
+  }))
+  drawList()
+  const num = (value, max) => el('input', { type: 'number', min: 1, max, value, class: 'num' })
+  const text = (value) => el('input', { type: 'text', value, placeholder: 'default', class: 'model' })
+  const strategy = el('select', {}, ...[['cycle', 'One agent until it fills, then the next'], ['spread', 'Spread parallel tickets across agents']].map(([v, label]) => el('option', { value: v, selected: s.strategy === v }, label)))
+  const maxAgents = num(sup.settings.maxAgents, 32)
+  const auto = el('input', { type: 'checkbox', checked: sup.settings.autoStart })
+  const per = num(s.maxPerProvider, 32)
+  const at = num(s.switchAtPct, 100)
+  const codex = text(s.codexModel)
+  const cursor = text(s.cursorModel)
+  const models = Object.fromEntries(agents.stages.map((st) => [st.id, text(s.models[st.id] ?? s.models.default)]))
+  const save = async () => {
+    try {
+      await call('POST', '/api/supervisor/config', { maxAgents: Number(maxAgents.value), autoStart: auto.checked })
+      await call('POST', '/api/agents', { order: order.filter((a) => on.has(a)), strategy: strategy.value, maxPerProvider: per.value, switchAtPct: at.value, codexModel: codex.value.trim(), cursorModel: cursor.value.trim(), models: Object.fromEntries(Object.entries(models).map(([k, n]) => [k, n.value.trim()])) })
+      toast('Settings saved')
+      state.settingsNode = null
+    } catch (e) { toast(e.message) }
+    refresh()
+  }
+  const field = (label, input) => el('label', { class: 'field' }, el('span', { class: 'muted' }, label), input)
+  state.settingsNode = el('section', { class: 'sup settings' }, fold('settings', 'Configuration · agents, parallel tickets, models',
+    el('div', { class: 'sup-grid' },
+      el('div', {}, el('div', { class: 'muted' }, 'Agents, in the order they are used'), list),
+      el('div', { class: 'fields' }, field('How tickets share agents', strategy), field('Tickets in parallel (total)', maxAgents), field('Tickets per agent', per), field('Stop giving an agent tickets at % usage', at), field('Start ready tickets automatically', auto)),
+      el('div', { class: 'fields' }, field('Codex model', codex), field('Cursor model', cursor), fold('models', 'Claude model per stage', el('div', { class: 'fields' }, ...agents.stages.map((st) => field(st.label, models[st.id])))))),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', on: { click: save } }, 'Save settings'))))
+  return state.settingsNode
+}
+
+/** The agents that actually ran a ticket's stages, else the one it is on. */
+const usedAgents = (t) => [...new Set([...t.stages.map((s) => s.provider), t.provider].filter(Boolean))].map((p) => PROVIDER[p] ?? p).join(', ')
+
+function ticketRow(p, t, agents) {
+  const stages = t.stages.filter((s) => s.status === 'done').length
+  const started = t.stages.some((s) => s.status !== 'pending')
+  const open = () => { location.hash = `${p.id}/ticket/${t.id}` }
+  let action = null
+  if (t.status === 'ready' || t.status === 'blocked') {
+    const pin = agents.settings.pins[t.id] ?? ''
+    const pick = el('select', { 'aria-label': `Agent for ${t.id}`, on: { change: () => post(`/api/tickets/${t.id}/agent`, { agent: pick.value }, `${t.id}: ${pick.value ? `will use ${PROVIDER[pick.value]}` : 'agent chosen automatically'}`) } },
+      el('option', { value: '', selected: !pin }, 'Auto'), ...agents.settings.order.map((a) => el('option', { value: a, selected: pin === a }, PROVIDER[a])))
+    action = el('span', {}, pick, t.status === 'ready' ? el('button', { class: 'btn sm primary', on: { click: () => post(`/api/tickets/${t.id}/start`, {}, `${t.id}: started`) } }, '▶ Start') : null)
+  } else if (t.status !== 'done' && t.status !== 'closed') {
+    action = el('span', {}, t.hasTerminal ? el('button', { class: 'btn sm', on: { click: () => post(`/api/tickets/${t.id}/act`, {}, `${t.id}: continued`) } }, '⚡ Continue') : null,
+      el('button', { class: 'btn sm', on: { click: open } }, 'Open'))
+  } else action = el('button', { class: 'btn sm', on: { click: open } }, 'Open')
+  return el('tr', {},
+    el('td', {}, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, t.id)),
+    el('td', { class: 'title' }, t.title),
+    el('td', {}, el('span', { class: 'dot', style: `--c:${cssVar(t.status)}` }, STATUS[t.status])),
+    el('td', {}, t.status === 'done' || t.status === 'closed' ? 'Finished' : t.stageLabel ? `${t.stageLabel} (${stages}/${t.stages.length})` : t.status === 'blocked' ? el('span', { class: 'muted' }, `after ${t.blockedBy.join(', ')}`) : '-'),
+    el('td', {}, started || t.hasTerminal ? usedAgents(t) || '-' : '-'),
+    el('td', {}, t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'PR') : ''),
+    el('td', {}, action))
+}
+
+function projectCard(v, agents) {
+  const p = v.project
+  const done = (v.counts.done || 0) + (v.counts.closed || 0)
+  const pct = v.tickets.length ? Math.round((done / v.tickets.length) * 100) : 0
+  // Needs input, failed and running first; finished last.
+  const rank = ['needs_input', 'failed', 'running', 'ready', 'blocked', 'done', 'closed']
+  const rows = [...v.tickets].sort((a, b) => rank.indexOf(a.status) - rank.indexOf(b.status))
+  return el('section', { class: 'sup card-project' },
+    el('div', { class: 'sup-head' },
+      el('div', {}, el('h2', {}, el('a', { href: `#${p.id}` }, p.name)),
+        el('div', { class: 'muted links' }, ...[
+          linearLink(p),
+          p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, 'GitHub') : null,
+          el('a', { href: `#${p.id}` }, 'Action Center')
+        ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
+      el('div', { class: 'row', style: 'margin:0' }, ...runControls(p),
+        el('button', { class: 'btn', disabled: !v.ready.length, on: { click: () => post(`/api/projects/${p.id}/start-ready`, {}, 'Started ready tickets') } }, `▶ Start ready (${v.ready.length})`),
+        el('button', { class: `btn${p.interact ? ' primary' : ''}`, on: { click: () => post(`/api/projects/${p.id}/interact`, { on: !p.interact }, p.interact ? 'Agents now decide for themselves' : 'Agents will now wait for your answers') } }, `Interact: ${p.interact ? 'on' : 'off'}`))),
+    el('div', { class: 'progress' }, el('b', {}, `${done} of ${v.tickets.length} done (${pct}%)`),
+      el('span', { class: 'muted' }, ` · ${v.counts.running || 0} running · ${v.counts.ready || 0} ready · ${v.counts.blocked || 0} waiting${v.counts.needs_input ? ` · ${v.counts.needs_input} need input` : ''}${v.counts.failed ? ` · ${v.counts.failed} failed` : ''}`),
+      el('div', { class: 'meter big' }, el('i', { style: `width:${pct}%` }))),
+    fold(`tree:${p.id}`, 'Dependency tree', renderGraph(v, (id) => { location.hash = `${p.id}/ticket/${id}` })),
+    el('div', { class: 'tablewrap' }, el('table', { class: 'tickets' },
+      el('thead', {}, el('tr', {}, ...['Ticket', 'Title', 'Status', 'Stage', 'Agent', 'PR', ''].map((h) => el('th', {}, h)))),
+      el('tbody', {}, ...rows.map((t) => ticketRow(p, t, agents))))))
+}
+
+/** Reading a project from Linear can take a while, so each card fills in as its view arrives. */
+async function loadViews(projects) {
+  if (state.viewsLoading) return
+  state.viewsLoading = true
+  const first = [...projects].sort((a, b) => (b.run?.state === 'running') - (a.run?.state === 'running'))
+  for (const p of first) {
+    try {
+      state.views.set(p.id, await call('GET', `/api/projects/${encodeURIComponent(p.id)}`))
+    } catch (e) {
+      state.views.set(p.id, { error: e.message, project: p })
+    }
+    if (!state.current) drawHome()
+  }
+  state.viewsLoading = false
+}
+
+function drawHome() {
+  const home = state.home
+  if (!home || state.current) return
+  // Do not pull a menu or a field out from under the person using it.
+  if (['SELECT', 'INPUT'].includes(document.activeElement?.tagName) && $('#main').contains(document.activeElement)) return
+  const { projects, agents, sup, settings } = home
+  const s = sup.status
+  const head = el('div', { class: 'phead' }, el('div', {}, el('h1', {}, 'Software Factory'),
+    el('div', { class: 'muted' }, el('span', { class: 'dot', style: `--c:${sup.running ? 'var(--s-done)' : 'var(--s-blocked)'}` }, sup.running ? 'Supervisor running' : 'Supervisor stopped'),
+      s ? ` · agents ${s.active}/${s.maxAgents}` : '', ...agents.agents.filter((a) => !a.unavailable || a.pct).map((a) => ` · ${a.label} ${a.pct ?? '?'}%`))),
+    sup.running ? null : el('button', { class: 'btn primary', on: { click: () => post('/api/supervisor/start', {}, 'Supervisor started in Orca') } }, '▶ Start supervisor'))
+  const running = [...projects].sort((a, b) => (b.run?.state === 'running') - (a.run?.state === 'running'))
+  $('#main').replaceChildren(head, settings, ...running.map((p) => {
+    const v = state.views.get(p.id)
+    if (!v) return el('section', { class: 'sup card-project' }, el('h2', {}, p.name), el('div', { class: 'muted' }, 'Loading tickets from Linear…'))
+    return v.error ? el('section', { class: 'sup' }, `${p.name}: ${v.error}`) : projectCard(v, agents)
+  }))
+}
+
+async function renderHome() {
+  const [projects, agents, sup, settings] = await Promise.all([call('GET', '/api/projects'), call('GET', '/api/agents'), call('GET', '/api/supervisor'), renderSettings()])
+  state.projects = projects
+  state.home = { projects, agents, sup, settings }
+  drawHome()
+  loadViews(projects)
+}
+
 async function main() {
   renderLegend()
   state.pipeline = await call('GET', '/api/pipeline').catch(() => null)
   await loadProjects()
   const route = parseHash()
+  const center = () => state.current ?? state.projects.find((p) => p.run?.state === 'running')?.id ?? state.projects[0]?.id
+  $('#tab-center').addEventListener('click', (e) => { e.preventDefault(); const id = center(); if (id) location.hash = id })
   if (route.project) openProject(route.project, route)
-  else if (state.projects.length === 1) openProject(state.projects[0].id)
+  else goHome()
   window.addEventListener('hashchange', () => {
     const r = parseHash()
     if (r.project) openProject(r.project, r)
+    else goHome()
   })
   setInterval(refresh, 5000)
 }

@@ -90,6 +90,8 @@ export interface FactoryConfig {
    */
   providers: {
     order: ('claude' | 'codex' | 'cursor')[]
+    /** cycle: one agent until it fills, then the next. spread: parallel tickets use different agents. */
+    strategy: 'cycle' | 'spread'
     switchAtPct: number
     /** Tickets one agent runs at once; further ready tickets start on the next usable one. */
     maxPerProvider: number
@@ -165,6 +167,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     scoping: { enabled: true, model: 'claude-opus-5-5', effort: 'high' },
     providers: {
       order: ['claude', 'cursor', 'codex'],
+      strategy: 'cycle',
       switchAtPct: 95,
       maxPerProvider: 4,
       codex: { command: 'auto', model: '', approvals: 'ask' },
@@ -210,6 +213,7 @@ export function validateConfig(cfg: FactoryConfig): void {
   if (!Number.isInteger(cfg.supervisor.maxAgents) || cfg.supervisor.maxAgents < 1) problems.push('supervisor.maxAgents must be a positive integer')
   if (!['ask', 'bypass', undefined].includes(cfg.providers.codex.approvals)) problems.push('providers.codex.approvals must be ask or bypass')
   if (!['auto', 'codex', 'claude'].includes(cfg.review.adversary)) problems.push('review.adversary must be auto, codex or claude')
+  if (!['cycle', 'spread'].includes(cfg.providers.strategy)) problems.push('providers.strategy must be cycle or spread')
   if (!cfg.providers.order.length || cfg.providers.order.some((p) => !['claude', 'codex', 'cursor'].includes(p))) problems.push('providers.order must list claude, codex and/or cursor')
   if (problems.length) throw new Error(`Invalid config: ${problems.join('; ')}`)
 }

@@ -3,6 +3,7 @@
 // handoff note, kept outside the repo so it never shows up in a commit.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { tuned } from './agentsettings.ts'
 import { sleepMs } from './exec.ts'
 import { startTicket, syncSidebar, type Deps } from './factory.ts'
 import { PROVIDER_IDS, PROVIDER_LABEL, providerModel, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
@@ -54,7 +55,8 @@ export interface HandoffOptions {
 }
 
 /** Move a ticket to agent `to`, mid-stage if need be. Usage limits do not block an explicit handoff. */
-export function handoff(d: Deps, id: string, to: string, opts: HandoffOptions = {}): TicketRecord {
+export function handoff(base: Deps, id: string, to: string, opts: HandoffOptions = {}): TicketRecord {
+  const d = tuned(base)
   const rec = d.store.getTicket(id)
   if (!rec?.launch) throw new Error(`${id} has not been started`)
   if (rec.status === 'done' || rec.status === 'closed') throw new Error(`${id} is finished`)

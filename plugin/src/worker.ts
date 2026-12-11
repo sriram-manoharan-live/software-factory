@@ -57,7 +57,7 @@ export function loadSnapshot(s: Settings, home = homedir()): Snapshot {
   return buildSnapshot(readDir<TicketRecord>(join(dir, 'tickets')), readDir<ProjectRecord>(join(dir, 'projects')), {
     actionCenterUrl: s.actionCenterUrl,
     compactWarnPct: s.compactWarnPct
-  }, readDoc<{ provider: string }>(join(dir, 'rotation.json'))?.provider ?? null, readDoc<{ providers?: { id: string; pct: number | null; unavailable: string | null }[] }>(join(dir, 'supervisor.json'))?.providers ?? [])
+  }, readDoc<{ provider: string }>(join(dir, 'rotation.json'))?.provider ?? null, readDoc<{ providers?: { id: string; pct: number | null; unavailable: string | null }[] }>(join(dir, 'supervisor.json'))?.providers ?? [], readDoc<{ strategy?: string }>(join(dir, 'agents.json'))?.strategy)
 }
 
 /** PATH for `sf`: the worker's own PATH can miss the orca CLI, node and gh. */
@@ -148,6 +148,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     checkId(id)
     if (!['claude', 'codex', 'cursor'].includes(to)) throw new Error(`invalid agent: ${to}`)
     return act(['handoff', id, to])
+  })
+  orca.panels.handle('sf.strategy', ({ strategy }) => {
+    if (!['cycle', 'spread'].includes(strategy)) throw new Error(`invalid strategy: ${strategy}`)
+    return act(['agents', '--strategy', strategy])
+  })
+  orca.panels.handle('sf.pin', ({ id, agent }) => {
+    checkId(id)
+    if (!['claude', 'codex', 'cursor', 'auto'].includes(agent)) throw new Error(`invalid agent: ${agent}`)
+    return act(['agents', 'pin', id, agent])
   })
   orca.panels.handle('sf.interact', ({ id, on }) => {
     if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)

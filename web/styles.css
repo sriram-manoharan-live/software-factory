@@ -91,3 +91,27 @@ svg .lane-focus { fill: color-mix(in srgb, var(--accent) 10%, transparent); stro
 .docs summary { cursor: pointer; font-weight: 600; }
 .docs .md { max-height: 480px; overflow: auto; margin-top: 8px; font-size: 14px; }
 .docs pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow: auto; font-size: 12px; }
+
+.brand a { color: inherit; text-decoration: none; }
+.tabs { display: inline-flex; gap: 4px; margin-left: 14px; }
+.tabs a { padding: 4px 10px; border-radius: 8px; font-weight: 500; }
+.tabs a.on, .tabs a:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.card-project h2 { margin: 0 0 2px; font-size: 17px; }
+.card-project a { color: var(--accent); }
+.card-project details, .settings details { margin-top: 10px; }
+.settings summary, .card-project summary { cursor: pointer; font-weight: 600; }
+.progress { margin-top: 10px; }
+.meter.big { height: 10px; border-radius: 5px; }
+.meter.big i { background: var(--s-done); }
+.tablewrap { overflow: auto; margin-top: 10px; max-height: 520px; }
+table.tickets { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.tickets th { text-align: left; font-size: 11px; text-transform: uppercase; color: var(--muted); position: sticky; top: 0; background: var(--panel); }
+table.tickets th, table.tickets td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.tickets td.title { white-space: normal; min-width: 220px; }
+.btn.sm { padding: 2px 8px; font-size: 12px; margin-left: 4px; }
+select, input.model { font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.fields { display: grid; gap: 8px; align-content: start; }
+.sup label.field { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.agentlist { padding-left: 20px; display: grid; gap: 6px; }
+.shell.home { grid-template-columns: 1fr; }
+.shell.home .projects { display: none; }

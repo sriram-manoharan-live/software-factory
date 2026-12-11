@@ -138,6 +138,21 @@ function Handoff({ t }: { t: TicketRow }) {
   )
 }
 
+function StartOn({ t }: { t: TicketRow }) {
+  const cycle = read(snapshot)?.cycle
+  const usable = cycle?.agents.filter((a) => a.unavailable !== 'not installed' && a.unavailable !== 'not signed in') ?? []
+  if (t.piped || (t.status !== 'ready' && t.status !== 'blocked') || !usable.length) return null
+  return (
+    <Row gap="xs" wrap>
+      {[...usable, { id: 'auto', label: 'any agent' }].map((a) => (
+        <Button size="sm" variant="outline" icon="agent" onPress={async () => report(t.id, await plugin.request('sf.pin', { id: t.id, agent: a.id }))}>
+          {`Start on ${a.label}`}
+        </Button>
+      ))}
+    </Row>
+  )
+}
+
 function TicketCard({ t }: { t: TicketRow }) {
   const text = read(draft)
   const active = t.status === 'running' || t.status === 'needs_input' || t.status === 'failed'
@@ -149,6 +164,7 @@ function TicketCard({ t }: { t: TicketRow }) {
           <Link onPress={() => shell.openExternal(t.link)}>Open in Action Center</Link>
         </Row>
         <Handoff t={t} />
+        <StartOn t={t} />
         {t.piped ? (
           <Progress label={`Pipeline ${t.done}/${t.total}`} value={Math.round((t.done / t.total) * 100)} />
         ) : (
@@ -227,6 +243,7 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
               </Text>
               <Text size="xs" tone={RUN_TONE[p.state]}>{`${p.state}${p.stage !== null && p.state === 'running' ? ` · stage ${p.stage + 1}` : ''}${p.runs ? ` · run ${p.runs}` : ''}`}</Text>
             </Row>
+            <Progress label={`${p.done} of ${p.total} done`} value={p.total ? Math.round((p.done / p.total) * 100) : 0} />
             {p.last ? (
               <Text muted size="xs" truncate>
                 {p.last}
@@ -235,6 +252,7 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
             <Row gap="sm" wrap>
               <Link onPress={async () => report(p.name, await plugin.request('sf.openProject', { id: p.id }))}>Tree & docs in Orca</Link>
               <Link onPress={() => shell.openExternal(p.link)}>Project panel</Link>
+              {p.linearUrl ? <Link onPress={() => shell.openExternal(p.linearUrl as string)}>Linear</Link> : null}
               {p.laneLink ? <Link onPress={() => shell.openExternal(p.laneLink as string)}>{`Stage ${(p.stage as number) + 1} lane`}</Link> : null}
             </Row>
             {p.tree.length ? (
@@ -318,6 +336,19 @@ export default function Panel() {
         <Text size="xs" muted>
           {`New tickets: ${snap.cycle.agents.map((a) => `${a.id === snap.cycle!.current ? '▶ ' : ''}${a.label}${a.pct !== null ? ` ${a.pct}%` : ''}${a.unavailable ? ` (${a.unavailable})` : ''}`).join(' → ')}`}
         </Text>
+      ) : null}
+      {snap.cycle ? (
+        <Row gap="xs" wrap>
+          <Button
+            size="xs"
+            variant={snap.cycle.strategy === 'spread' ? 'solid' : 'outline'}
+            tooltip="Parallel tickets use different agents, or one agent until it fills"
+            onPress={async () => report('Agents', await plugin.request('sf.strategy', { strategy: snap.cycle!.strategy === 'spread' ? 'cycle' : 'spread' }))}
+          >
+            {`Spread across agents: ${snap.cycle.strategy === 'spread' ? 'on' : 'off'}`}
+          </Button>
+          <Link onPress={() => shell.openExternal(snap.actionCenterUrl)}>Home & settings</Link>
+        </Row>
       ) : null}
       <Projects projects={snap.projects} />
       {current ? <TicketCard t={current} /> : null}

@@ -89,6 +89,8 @@ export interface TicketRecord {
 export interface ProjectRecord {
   id: string
   name: string
+  url?: string
+  summaryTicket?: string
   repo?: string
   phase?: string
   interact?: boolean
@@ -108,12 +110,19 @@ export interface ProjectRow {
   /** Link to the lane of the stage being worked (null when none). */
   laneLink: string | null
   interact: boolean
+  /** Tickets finished and in the project. */
+  done: number
+  total: number
+  /** The project in Linear (a factory-only project: its summary ticket). */
+  linearUrl: string | null
   /** Dependency tree by stage: one line per ticket (icon, id, what it waits on). */
   tree: { stage: number; tickets: string[] }[]
 }
 
 export interface AgentCycle {
   current: string
+  /** cycle: one agent until it fills; spread: parallel tickets use different agents. */
+  strategy: string
   agents: { id: string; label: string; pct: number | null; unavailable: string | null }[]
 }
 
@@ -228,7 +237,7 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
   }
 }
 
-export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[], opts: { actionCenterUrl: string; compactWarnPct: number }, rotation: string | null = null, providers: { id: string; pct: number | null; unavailable: string | null }[] = []): Snapshot {
+export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[], opts: { actionCenterUrl: string; compactWarnPct: number }, rotation: string | null = null, providers: { id: string; pct: number | null; unavailable: string | null }[] = [], strategy = 'cycle'): Snapshot {
   const byId = Object.fromEntries(projects.map((p) => [p.id, p]))
   const rows = tickets
     .filter((t) => t.status !== 'closed')
@@ -238,8 +247,13 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
   for (const t of tickets) counts[t.status]++
   const status = Object.fromEntries(tickets.map((t) => [t.identifier, t.status]))
   const line = (id: string, deps: string[]) => `${STATUS_ICON[status[id] ?? 'blocked']} ${id}${deps.length ? ` ← ${deps.join(', ')}` : ''}`
+  const mine = (p: ProjectRecord) => tickets.filter((t) => t.projectId === p.id)
+  const linearUrl = (p: ProjectRecord) => p.url ?? (p.summaryTicket ? (mine(p).find((t) => t.url?.includes('/issue/'))?.url?.replace(/\/issue\/.*$/, `/issue/${p.summaryTicket}`) ?? null) : null)
   const projectRows: ProjectRow[] = projects.map((p) => ({
     id: p.id,
+    done: mine(p).filter((t) => t.status === 'done' || t.status === 'closed').length,
+    total: p.tree ? p.tree.levels.flat().length : mine(p).length,
+    linearUrl: linearUrl(p),
     name: p.name,
     state: p.run?.state ?? 'idle',
     runs: p.run?.runs ?? 0,
@@ -252,7 +266,7 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null
   }))
   const cycle = providers.length
-    ? { current: rotation ?? providers[0].id, agents: providers.map((a) => ({ id: a.id, label: PROVIDER_LABEL[a.id] ?? a.id, pct: a.pct, unavailable: a.unavailable })) }
+    ? { current: rotation ?? providers[0].id, strategy, agents: providers.map((a) => ({ id: a.id, label: PROVIDER_LABEL[a.id] ?? a.id, pct: a.pct, unavailable: a.unavailable })) }
     : null
   return { tickets: rows, projects: projectRows, counts, cycle, ...opts }
 }
