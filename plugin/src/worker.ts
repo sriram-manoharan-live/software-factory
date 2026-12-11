@@ -144,6 +144,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       execFile('orca', ['tab', 'create', '--url', url], { env: { ...process.env, PATH: sfPath() } }, (err, _out, stderr) => resolve({ ok: !err, message: err ? (stderr || err.message).trim() : 'opened in an Orca tab' }))
     })
   })
+  orca.panels.handle('sf.handoff', ({ id, to }) => {
+    checkId(id)
+    if (!['claude', 'codex', 'cursor'].includes(to)) throw new Error(`invalid agent: ${to}`)
+    return act(['handoff', id, to])
+  })
   orca.panels.handle('sf.close', ({ id }) => {
     checkId(id)
     return act(['close', id])

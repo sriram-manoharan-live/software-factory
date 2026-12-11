@@ -57,6 +57,16 @@ Tickets run on **Claude Code** by default, then **Cursor** and **Codex** in a cy
   `cursor-agent` CLI installed. Set `providers.<id>.model` to choose a model (empty = the provider's
   default).
 
+## Handing a ticket to another agent
+
+`sf handoff <ID> claude|codex|cursor` (or **Hand off to …** in the Action Center drawer and the
+plugin card) moves a running ticket to another agent, mid-stage if need be. The factory does the
+same when an agent is signed out or uninstalled. The workspace and its uncommitted changes stay,
+and the new agent starts a fresh session from a handoff note: workspace, stage, plan, commits,
+uncommitted files and recent history. The note lives in `~/.software-factory/state/handoff/`,
+outside the repo, and is refreshed at every stage. To take over by hand in your own agent session,
+run `sf handoff <ID>` and give that agent the file it prints.
+
 ## Project page
 
 Each project page in the Action Center shows the dependency tree, the supervisor with the agent

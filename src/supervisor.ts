@@ -11,7 +11,8 @@ import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
 import { ACTIVE, projectView, reportStage, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
-import { chooseProvider, fallbackAvailable, PROVIDER_LABEL, providerModel, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
+import { chooseProvider, fallbackAvailable, PROVIDER_LABEL, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
+import { handoff } from './handoff.ts'
 import { advance } from './projectrun.ts'
 import { withHistory } from './question.ts'
 import { stageDef, stagePrompt } from './pipeline.ts'
@@ -269,16 +270,7 @@ function repair(
   if (blocked === 'not signed in' || blocked === 'not installed') {
     const alt = chooseProvider(d.cfg, live(), onProvider, now)
     if (alt !== onProvider) {
-      const stage = t.stage
-      const model = stage ? (providerModel(d.cfg, alt, stage, t) ?? '') : ''
-      d.store.updateTicket(id, (r) =>
-        withHistory(
-          { ...r, launch: { provider: alt, model, resume: false, seq: (r.launch as LaunchSpec).seq + 1 }, pendingPrompt: stage ? providerPrompt(alt, id, stage, d.factoryRoot, true) : null },
-          { at: now, stage: stage ?? null, event: 'switch', provider: alt, model: model || undefined, note: `${onProvider} ${blocked} → ${alt}` }
-        )
-      )
-      d.orca.send(t.agentTerminal as string, '\x03', false)
-      d.orca.send(t.agentTerminal as string, '\x03', false)
+      handoff(d, id, alt, { reason: `${onProvider} ${blocked}`, state: live(), retries: 0 })
       ev({ kind: 'switched-provider', ...base, message: `${id}: ${PROVIDER_LABEL[onProvider]} is ${blocked}; continuing on ${PROVIDER_LABEL[alt]}` })
       return cooldownUntil
     }

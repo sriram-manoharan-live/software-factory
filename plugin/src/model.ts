@@ -149,6 +149,8 @@ export interface TicketRow {
   run: number
   /** Agent currently running the ticket, e.g. "Codex · gpt-5" (null before it starts). */
   agent: string | null
+  /** Its provider id (null before it starts). */
+  provider: string | null
   link: string
   updatedAt: number
 }
@@ -218,6 +220,7 @@ export function toRow(t: TicketRecord, projects: Record<string, ProjectRecord>, 
     history: (t.history ?? []).slice(-15).reverse(),
     run: t.run ?? 0,
     agent: agentLabel(t.launch),
+    provider: t.launch ? (t.launch.provider ?? 'claude') : null,
     link: actionCenterLink(base, t.projectId, 'ticket', t.identifier),
     updatedAt: t.updatedAt
   }

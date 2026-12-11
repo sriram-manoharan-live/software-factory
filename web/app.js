@@ -344,6 +344,11 @@ function renderDrawer(id) {
     el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: linkFor(state.current, 'ticket', t.id), on: { click: (e) => { e.preventDefault(); copyLink(linkFor(state.current, 'ticket', t.id)) } } }, '🔗 Copy link to this ticket')),
     pct === null ? null : el('div', { style: 'margin-top:10px' }, `Context ${pct}%${pct >= 60 ? ' — compaction due at next stage' : ''}`, el('div', { class: `meter${pct >= 80 ? ' hot' : pct >= 60 ? ' warn' : ''}` }, el('i', { style: `width:${pct}%` }))),
     questionView(t, false),
+    t.provider && t.status !== 'done' && t.status !== 'closed' ? el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Hand off to'),
+      ...Object.entries(PROVIDER).filter(([p]) => p !== t.provider || !t.hasTerminal).map(([p, label]) => el('button', { class: 'btn', on: { click: async () => {
+        try { await call('POST', `/api/tickets/${t.id}/handoff`, { to: p }); toast(`${t.id}: handed off to ${label}`) } catch (e) { toast(e.message) }
+        refresh()
+      } } }, label))) : null,
     el('ol', { class: 'stages' }, ...t.stages.map((s) => {
       // The agent that ran (or runs) this stage; the configured model for stages not reached yet.
       const ran = s.provider || s.model ? agentLabel(s.provider ?? 'claude', s.model) : null

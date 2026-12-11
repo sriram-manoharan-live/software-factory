@@ -1,4 +1,5 @@
 // `sf` command dispatcher. Every verb is deterministic; agents call these instead of improvising.
+import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configPath, STAGE_IDS, type FactoryConfig, type StageId } from './config.ts'
@@ -74,6 +75,7 @@ Projects
 Tickets
   sf start <ID> [--force] [--project <id>]  Workspace + agent + conductor in Orca
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
+  sf handoff <ID> [claude|codex|cursor]  Move a ticket to another agent (no agent: just write the note)
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
   sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
   sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
@@ -348,6 +350,19 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
     case 'act': {
       const r = actOnTicket(d, need(sub, 'ticket id'), rest.join(' ') || undefined)
       print(r.started ? `${sub} started` : `${sub} ← ${r.prompt}`)
+      return 0
+    }
+
+    case 'handoff': {
+      const id = need(sub, 'ticket id')
+      if (!rest[0]) {
+        const t = d.store.getTicket(id)
+        if (!t) throw new Error(`unknown ticket: ${id}`)
+        print(writeHandoffNote(d, t))
+        return 0
+      }
+      const r = handoff(d, id, rest[0])
+      print(`${id} → ${rest[0]} (${r.stage ?? 'not started'}); note: ${handoffPath(d, id)}`)
       return 0
     }
 

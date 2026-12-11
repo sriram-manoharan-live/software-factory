@@ -3,6 +3,7 @@
 import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
+import { writeHandoffNote } from './handoff.ts'
 import { autoCloseTicket, reportStage, startReady, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
 import { isPaused } from './supervisor.ts'
@@ -152,7 +153,7 @@ export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: nu
 export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions = {}): string | null {
   const sleep = opts.sleep ?? sleepMs
   const rec = d.store.getTicket(identifier)
-  if (!rec?.agentTerminal || !rec.worktreeSelector || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
+  if (!rec?.agentTerminal || !rec.worktreeSelector || rec.pendingPrompt || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
   const term = rec.agentTerminal
   // Still busy with the stage (or a prompt is pending): nothing was interrupted.
   const live = d.orca.agentState(rec.worktreeSelector, term)
@@ -263,6 +264,7 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
         stages: { ...t.stages, [a.stage]: { status: 'running', model: a.model || undefined, provider: a.provider, startedAt: d.store.now() } }
       }))
     } else if (a.kind === 'prompt') {
+      writeHandoffNote(d, rec)
       submitPrompt(d, term, a.text, sleep)
     } else if (a.kind === 'merge') {
       // On failure (e.g. conflicts) the stage fails; the supervisor's retry asks the agent to merge

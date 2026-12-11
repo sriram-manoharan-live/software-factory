@@ -59,6 +59,8 @@ export interface StageRun {
 
 /** What the agent pane should run: the conductor bumps seq to ask for a relaunch. */
 export interface LaunchSpec {
+  /** Start a new session even though the ticket is mid-pipeline (just handed to this agent). */
+  fresh?: boolean
   /** Agent provider (default claude for records written before providers existed). */
   provider?: 'claude' | 'codex' | 'cursor'
   model: string

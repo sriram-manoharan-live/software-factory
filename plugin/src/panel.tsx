@@ -123,6 +123,21 @@ function History({ t }: { t: TicketRow }) {
   )
 }
 
+function Handoff({ t }: { t: TicketRow }) {
+  const cycle = read(snapshot)?.cycle
+  const others = cycle?.agents.filter((a) => a.id !== t.provider && a.unavailable !== 'not installed' && a.unavailable !== 'not signed in') ?? []
+  if (!t.provider || t.status === 'done' || !others.length) return null
+  return (
+    <Row gap="xs" wrap>
+      {others.map((a) => (
+        <Button size="sm" variant="outline" icon="agent" onPress={async () => report(t.id, await plugin.request('sf.handoff', { id: t.id, to: a.id }))}>
+          {`Hand off to ${a.label}`}
+        </Button>
+      ))}
+    </Row>
+  )
+}
+
 function TicketCard({ t }: { t: TicketRow }) {
   const text = read(draft)
   const active = t.status === 'running' || t.status === 'needs_input' || t.status === 'failed'
@@ -133,6 +148,7 @@ function TicketCard({ t }: { t: TicketRow }) {
           <Text size="xs" tone="accent">{t.agent ? `Agent: ${t.agent}` : 'No agent yet'}</Text>
           <Link onPress={() => shell.openExternal(t.link)}>Open in Action Center</Link>
         </Row>
+        <Handoff t={t} />
         {t.piped ? (
           <Progress label={`Pipeline ${t.done}/${t.total}`} value={Math.round((t.done / t.total) * 100)} />
         ) : (

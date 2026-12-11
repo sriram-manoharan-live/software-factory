@@ -13,7 +13,7 @@ export function initialLaunch(rec: Pick<TicketRecord, 'stage' | 'launch' | 'esti
   return {
     provider: rec.launch?.provider ?? 'claude',
     model: rec.launch?.model ?? modelFor(rec.stage ?? firstStage(), rec, d.cfg),
-    resume: Boolean(rec.stage),
+    resume: Boolean(rec.stage) && !rec.launch?.fresh,
     seq: (rec.launch?.seq ?? 0) + 1
   }
 }
