@@ -19,8 +19,10 @@ export interface Plan {
   projectId: string
   summary: string
   tickets: PlanTicket[]
-  /** Replanning: existing not-started tickets to cancel (identifiers). */
+  /** Replanning: unfinished tickets to cancel (identifiers). In-progress ones are archived. */
   cancel?: string[]
+  /** Replanning: cancelled identifier → plan key that takes its place for the tickets waiting on it. */
+  replaces?: Record<string, string>
 }
 
 /** An existing Linear ticket, which a replan may depend on or cancel. */
@@ -50,6 +52,10 @@ export function validatePlan(raw: unknown): Plan {
   if (!errs.length) {
     const cycle = findCycle(Object.fromEntries(tickets.map((t) => [t.key, t.dependsOn.filter((x) => keys.has(x))])))
     if (cycle) errs.push(`dependency cycle: ${cycle.join(' -> ')}`)
+  }
+  for (const [old, key] of Object.entries(p.replaces ?? {})) {
+    if (!p.cancel?.includes(old)) errs.push(`replaces: ${old} must also be listed in cancel`)
+    if (!keys.has(key)) errs.push(`replaces: ${old} points to unknown ticket ${key}`)
   }
   if (errs.length) throw new Error(`invalid plan:\n- ${errs.join('\n- ')}`)
   return p

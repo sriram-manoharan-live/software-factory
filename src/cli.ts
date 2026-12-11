@@ -14,7 +14,7 @@ import { pauseProject, replanProject, resumeProject, runOf, startProject } from 
 import { projectReport } from './report.ts'
 import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
 import { postScope, startPlanning, startScoping } from './scope.ts'
-import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
+import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, archiveTicket, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
 import { applyPlan, validatePlan } from './plan.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { STATUS_ICON } from './status.ts'
@@ -76,6 +76,7 @@ Tickets
   sf start <ID> [--force] [--project <id>]  Workspace + agent + conductor in Orca
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf handoff <ID> [claude|codex|cursor]  Move a ticket to another agent (no agent: just write the note)
+  sf project add <id> <ID...>       Add existing Linear tickets to a project's dependency tree
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
   sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
   sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
@@ -205,6 +206,17 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(`${p.name}: ${runOf(p).state} (run ${runOf(p).runs})`)
         return 0
       }
+      if (sub === 'add') {
+        const id = need(rest[0], 'projectId')
+        const tickets = rest.slice(1)
+        if (!d.store.getProject(id)) throw new Error(`unknown project: ${id}`)
+        if (!tickets.length) throw new Error('missing ticket id(s)')
+        // Linear projects list their own tickets; only factory-only ones need them recorded.
+        for (const t of tickets) if (!id.startsWith('local-')) d.linear.setProject(t, id)
+        if (id.startsWith('local-')) adoptPlanTickets(d, id, tickets)
+        print(`${tickets.join(', ')} added to ${id}'s dependency tree`)
+        return 0
+      }
       if (sub === 'replan') {
         const r = replanProject(d, need(rest[0], 'projectId'), typeof flags.goal === 'string' ? flags.goal : undefined)
         print(`${r.project.name}: planner opened in Orca terminal ${r.terminal}; resume with sf project resume ${r.project.id}`)
@@ -275,7 +287,18 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         return 0
       }
       if (sub === 'apply') {
+        // Finished work is never redone or dropped: refuse before changing anything.
+        const finished = (plan.cancel ?? []).filter((id) => d.store.getTicket(id)?.status === 'done' || d.linear.getIssue(id).stateType === 'completed')
+        if (finished.length) throw new Error(`cannot cancel finished ticket(s): ${finished.join(', ')}`)
+        const before = plan.replaces && d.store.getProject(plan.projectId) ? projectView(d, plan.projectId).tickets : []
         const applied = applyPlan(plan, d.linear, join(d.cfg.home, 'plans'))
+        for (const id of plan.cancel ?? []) archiveTicket(d, id)
+        // Tickets that waited on a replaced one now wait on its replacement.
+        for (const [old, key] of Object.entries(plan.replaces ?? {})) {
+          for (const t of before.filter((x) => x.blockedBy.includes(old) && !['done', 'closed'].includes(x.status) && !plan.cancel!.includes(x.id))) {
+            if (!d.linear.blockedBy(t.id).includes(applied.keys[key])) d.linear.addBlockedBy(t.id, applied.keys[key])
+          }
+        }
         if (plan.projectId.startsWith('local-')) adoptPlanTickets(d, plan.projectId, Object.values(applied.keys))
         if (d.store.getProject(plan.projectId)) {
           markPlanned(d, plan.projectId)

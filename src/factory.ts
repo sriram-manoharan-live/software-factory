@@ -74,6 +74,38 @@ export function adoptPlanTickets(d: Deps, projectId: string, identifiers: string
   }
 }
 
+/**
+ * Retire a ticket that a replan dropped or replaced. Nothing is deleted: the workspace and branch
+ * stay; its agent and conductor stop and its open PR is closed. Done work cannot be archived.
+ */
+export function archiveTicket(d: Deps, identifier: string): void {
+  const rec = d.store.getTicket(identifier)
+  if (!rec || rec.status === 'closed') return
+  if (rec.status === 'done') throw new Error(`${identifier} is done; a replan never redoes or archives finished work`)
+  // Closed first, so the conductor and supervisor leave it alone while its panes go away.
+  d.store.updateTicket(identifier, (t) => ({
+    ...withHistory(t, { at: d.store.now(), stage: t.stage ?? null, event: 'close', note: 'archived by a replan; workspace and branch kept' }),
+    status: 'closed',
+    agentTerminal: undefined,
+    conductorTerminal: undefined,
+    question: null,
+    pendingPrompt: null
+  }))
+  for (const term of [rec.conductorTerminal, rec.agentTerminal]) {
+    try {
+      if (term) d.orca.closeTerminal(term)
+    } catch {
+      // already gone
+    }
+  }
+  if (rec.prUrl && rec.worktreePath) d.run('gh', ['pr', 'close', rec.prUrl], { cwd: rec.worktreePath })
+  try {
+    if (rec.worktreeSelector) d.orca.setWorkspace(rec.worktreeSelector, { displayName: `🗄 ${identifier} archived` })
+  } catch {
+    // the label is cosmetic
+  }
+}
+
 /** Move a factory-only project's tickets into a real Linear project and re-key its records. */
 export function linkProject(d: Deps, localId: string, linearProjectId: string): ProjectRecord {
   const local = d.store.getProject(localId)

@@ -76,6 +76,19 @@ export function chooseProvider(cfg: FactoryConfig, s: ProviderState, current: Pr
   return [...order.slice(at), ...order.slice(0, at)].find((id) => unavailableReason(cfg, id, s, now) === null) ?? current
 }
 
+/**
+ * The agent for a new ticket given how many each is already running: the current one while it has
+ * room, else the next usable one round the cycle with room (both then work at once), else the
+ * current one.
+ */
+export function spillProvider(cfg: FactoryConfig, s: ProviderState, current: ProviderId, load: Partial<Record<ProviderId, number>>, now: number): ProviderId {
+  const { order, maxPerProvider } = cfg.providers
+  const at = order.indexOf(current)
+  const room = (id: ProviderId) => (load[id] ?? 0) < maxPerProvider
+  if (room(current)) return current
+  return [...order.slice(at + 1), ...order.slice(0, at)].find((id) => room(id) && unavailableReason(cfg, id, s, now) === null) ?? current
+}
+
 /** Whether any provider other than `except` could take over. */
 export function fallbackAvailable(cfg: FactoryConfig, s: ProviderState, except: ProviderId, now: number): boolean {
   return cfg.providers.order.some((id) => id !== except && unavailableReason(cfg, id, s, now) === null)

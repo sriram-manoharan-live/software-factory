@@ -91,6 +91,8 @@ export interface FactoryConfig {
   providers: {
     order: ('claude' | 'codex' | 'cursor')[]
     switchAtPct: number
+    /** Tickets one agent runs at once; further ready tickets start on the next usable one. */
+    maxPerProvider: number
     /**
      * command 'auto' = the Codex CLI Orca manages. model '' = the provider's default.
      * approvals 'ask' = Codex asks before commands (each one waits in the decision panel);
@@ -164,6 +166,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     providers: {
       order: ['claude', 'cursor', 'codex'],
       switchAtPct: 95,
+      maxPerProvider: 4,
       codex: { command: 'auto', model: '', approvals: 'ask' },
       cursor: { command: 'cursor-agent', model: '' }
     },

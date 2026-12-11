@@ -77,12 +77,20 @@ The project run is paused while you work; running tickets finish their current s
    and for tickets that matter `sf history <ID>` and `orca linear issue <ID> --comments --json`.
 2. If no goal was given, ask the user what should change (scope added or dropped, priorities, a
    failing approach). Recommend an answer for each question.
-3. Never touch tickets that are done or running. You may:
+3. Never redo, edit or cancel a **done** ticket. Everything unfinished may change. You may:
    - add tickets (new, unique `key`s — never reuse a key from an earlier plan),
    - make new tickets depend on existing ones by identifier (`"dependsOn": ["SRI-12"]`),
-   - cancel tickets that have not started (`"cancel": ["SRI-14"]`).
-4. Write `.sf/replan-<n>.json` (same schema as a plan, plus optional `cancel`), then run
-   `sf plan validate` and `sf plan apply` on it, and show `sf graph <projectId>`.
+   - cancel tickets that have not started (`"cancel": ["SRI-14"]`),
+   - when the change makes an **in-progress** ticket's work wrong, cancel it too and add a new
+     ticket that starts fresh. The old one is archived: its workspace and branch are kept, its
+     agent stops and its PR is closed. Leave in-progress tickets the change does not affect.
+   - say which new ticket takes a cancelled one's place (`"replaces": {"SRI-14": "new-key"}`), so
+     the tickets waiting on it wait on the replacement.
+   Keep dependencies to the real ones: every ticket without a path between them runs in parallel.
+   Tickets already created in Linear by hand join a factory-only project with
+   `sf project add <projectId> <ID...>`.
+4. Write `.sf/replan-<n>.json` (same schema as a plan, plus optional `cancel` and `replaces`), then
+   run `sf plan validate` and `sf plan apply` on it, and show `sf graph <projectId>`.
 5. Continue the run: `sf project resume <projectId>` if it is paused, otherwise
    `sf project start <projectId>` (a finished or idle project starts a new run). The supervisor
    picks up from the current stage.

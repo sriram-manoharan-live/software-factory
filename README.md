@@ -119,8 +119,13 @@ the first time it is planned. It is never worked: the factory leaves it out of t
 - **Pause** stops new tickets, and running tickets stop at their next stage boundary. **Resume**
   continues from the current stage.
 - **Replan** pauses the run and opens `/sf-plan-project <id> replan`. It can add tickets, make them
-  depend on existing ones, and cancel tickets that haven't started (`"cancel": [...]` in the plan).
-  Done and running work is never touched. The planner resumes the run when it's finished.
+  depend on existing ones, and cancel unfinished ones (`"cancel"`, with `"replaces"` to move
+  dependents to a replacement). A cancelled in-progress ticket is archived (workspace and branch
+  kept, agent stopped, PR closed) and its replacement starts fresh. Done work is never touched. The
+  planner resumes the run when it's finished. `sf project add <id> <ID...>` adds hand-made tickets.
+- **Parallel agents:** every ticket whose dependencies are done can run, up to `supervisor.maxAgents`.
+  One agent takes up to `providers.maxPerProvider` (4) of them; the rest start on the next usable
+  agent, so Claude and Codex work at the same time.
 - **Decisions:** when an agent needs you, the conductor captures what it's asking: the permission
   prompt (command plus numbered options), a choice, or its question. The Action Center lists them
   under *Decisions needed* and the plugin shows them on the ticket card. Option buttons press that
