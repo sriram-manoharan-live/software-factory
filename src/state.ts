@@ -28,7 +28,7 @@ export interface ProjectRecord {
   /** Agents' questions wait for a person; otherwise the factory answers them itself. */
   interact?: boolean
   /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask Linear). */
-  tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
+  tree?: { levels: string[][]; blockedBy: Record<string, string[]>; titles?: Record<string, string> }
   id: string // Linear project id
   name: string
   slug: string

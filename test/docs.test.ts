@@ -35,7 +35,7 @@ test('building a project view saves the dependency tree for the plugin', () => {
   startProject(d, 'p1')
   advance(d, projectView(d, 'p1'))
   advance(d, projectView(d, 'p1'))
-  assert.deepEqual(d.store.getProject('p1')!.tree, { levels: [['SRI-1']], blockedBy: { 'SRI-1': [] } })
+  assert.deepEqual(d.store.getProject('p1')!.tree, { levels: [['SRI-1']], blockedBy: { 'SRI-1': [] }, titles: { 'SRI-1': 'Scaffold' } })
   d.store.putDoc('rotation', { provider: 'codex' })
   assert.equal((api(d, new ViewCache(0), 'GET', '/api/supervisor', {}).body as { cycle: { current: string } }).cycle.current, 'codex')
 })

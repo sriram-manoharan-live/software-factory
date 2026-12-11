@@ -225,7 +225,8 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   // A stage prompt still sitting unsent (the CLI was not ready for the Enter) is submitted again.
   if (rec.stage && rec.stages[rec.stage]?.status === 'running' && !rec.stageDoneThisTurn && agent?.state !== 'working') {
     const left = d.orca.draft(term)
-    if (left.includes('sf-stage') && left.includes(identifier)) {
+    // The current stage only: Claude also shows its suggestion for the next command here.
+    if (left.includes('sf-stage') && left.includes(identifier) && new RegExp(`(^|[\\s"])${rec.stage}($|[\\s"])`).test(left)) {
       d.orca.send(term, '\r', false)
       return { rec, actions: [], finished: false, turnSeen }
     }

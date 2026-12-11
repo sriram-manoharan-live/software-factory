@@ -650,6 +650,9 @@ test('conductor: a Codex prompt Orca still holds as an unsent draft gets Enter, 
   assert.deepEqual(r.actions, [])
   assert.deepEqual(term.sent.slice(before), ['\r'])
   // someone else's half-typed text is left alone
+  term.draft = '/sf-stage SRI-1 implement'
+  conductTick(d, 'SRI-1', false, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  assert.equal(term.sent.length, before + 1, 'a suggestion for another stage is not submitted')
   term.draft = 'my own note'
   conductTick(d, 'SRI-1', false, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
   assert.equal(term.sent.length, before + 1)

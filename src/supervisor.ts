@@ -6,6 +6,7 @@
 import { interactive } from './autonomy.ts'
 import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
+import { writeProgress } from './progress.ts'
 import { apiErrorForCwd, codexLimitForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
@@ -188,6 +189,15 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
       ev({ kind: 'started', ticket: next.id, project: next.project, message: `started ${next.id} (${active + 1}/${conf.maxAgents})` })
     } catch (e) {
       ev({ kind: 'error', ticket: next.id, project: next.project, message: (e as Error).message })
+    }
+  }
+
+  // Marker files: where each project and its tickets stand.
+  for (const p of d.store.listProjects().filter((x) => x.run)) {
+    try {
+      writeProgress(d, p.id)
+    } catch (e) {
+      ev({ kind: 'error', project: p.id, message: (e as Error).message })
     }
   }
 

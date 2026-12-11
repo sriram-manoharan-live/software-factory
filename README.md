@@ -148,6 +148,9 @@ Action Center shows it on every project page, where you can change the agent cap
 
 - **Agent cap:** `supervisor.maxAgents` (default 3, editable live). Ready tickets are started
   automatically, one per tick and `minStartGapMs` apart, so agents don't all hit the API at once.
+- **Where things stand:** every tick it rewrites marker files under `~/.software-factory/state/progress/<project>/`:
+  `PROJECT.md` (done, running, ready, waiting, by dependency level) and one `<ticket>.md` each. The project page
+  shows `PROJECT.md` as **Where it stands**.
 - **Rate limits:** it reads Claude usage from Orca (session and weekly %). At
   `sessionPausePct`/`weeklyPausePct` (95/95) it pauses: running stages finish, but conductors don't
   open new stages and nothing new starts. An agent that hits a 429 pauses everything until the
