@@ -633,3 +633,25 @@ test('conductor: a relaunched agent Orca has not seen yet moves on once it repor
   assert.equal(d.store.getTicket('SRI-1')!.agentState, null)
   assert.ok(rec.agentTerminal)
 })
+
+test('conductor: a Codex prompt Orca still holds as an unsent draft gets Enter, at submit and on later ticks', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  const term = d.world.terminals[rec.agentTerminal!]
+  term.screen = '›'
+  const prompt = 'Read and follow /f/skills/sf-stage/SKILL.md to run stage "plan" of ticket SRI-1.'
+  term.draft = prompt
+  submitPrompt(d, term.handle, prompt, () => {})
+  assert.deepEqual(term.sent.slice(-2), [prompt, '\r'])
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'plan', stageDoneThisTurn: false, stages: { plan: { status: 'running' } } }))
+  const before = term.sent.length
+  const r = conductTick(d, 'SRI-1', false, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  assert.deepEqual(r.actions, [])
+  assert.deepEqual(term.sent.slice(before), ['\r'])
+  // someone else's half-typed text is left alone
+  term.draft = 'my own note'
+  conductTick(d, 'SRI-1', false, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  assert.equal(term.sent.length, before + 1)
+  assert.equal(d.orca.draft('gone'), '')
+})

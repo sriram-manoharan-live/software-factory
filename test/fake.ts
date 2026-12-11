@@ -38,7 +38,7 @@ export class World {
   projects: { id: string; name: string; url: string; description: string; state: string }[] = []
   repos: { id: string; path: string; displayName: string }[] = []
   worktrees: Record<string, { id: string; path: string; branch: string; displayName: string; status?: string; linear?: string }> = {}
-  terminals: Record<string, { handle: string; worktree: string; title: string; command: string; alive: boolean; sent: string[]; screen?: string }> = {}
+  terminals: Record<string, { handle: string; worktree: string; title: string; command: string; alive: boolean; sent: string[]; screen?: string; draft?: string }> = {}
   /** Ticket record seen by the conductor pane at the moment it was spawned (start-order check). */
   onSplit: ((command: string) => void) | null = null
   agents: { state: AgentState; worktreeId: string; terminalHandle: string | null; sessionId: string; programStatus?: { state: string; kind?: string } | null; lastAssistantMessage?: string }[] = []
@@ -166,7 +166,7 @@ export class World {
       case 'terminal read': {
         const t = this.terminals[this.flag(rest, 'terminal') as string]
         if (!t) return this.err('terminal_not_found', 'gone')
-        return this.ok({ terminal: { handle: t.handle, tail: (t.screen ?? '').split('\n'), source: 'screen' } })
+        return this.ok({ terminal: { handle: t.handle, tail: (t.screen ?? '').split('\n'), source: 'screen', draft: t.draft } })
       }
       case 'terminal wait':
       case 'terminal switch':

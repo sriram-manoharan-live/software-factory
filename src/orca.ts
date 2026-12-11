@@ -176,6 +176,15 @@ export class Orca {
     }
   }
 
+  /** Text Orca sees typed but unsent in the agent's input box; Codex's is not part of screen(). */
+  draft(handle: string): string {
+    try {
+      return this.call<{ terminal: { draft?: string } }>(['terminal', 'read', '--terminal', handle, '--screen']).terminal.draft ?? ''
+    } catch {
+      return ''
+    }
+  }
+
   /** Wait until the terminal's TUI is idle (agent ready for input). */
   waitIdle(handle: string, timeoutMs: number): boolean {
     try {

@@ -144,7 +144,8 @@ export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: nu
   sleep(3000)
   // Wrapping changes spacing (and Codex drops backticks), so compare a squashed prefix.
   const head = squash(text).replace(/`/g, '').slice(0, 60)
-  if (squash(pendingInput(d.orca.screen(term))).replace(/`/g, '').includes(head)) d.orca.send(term, '\r', false)
+  const left = d.orca.draft(term) || pendingInput(d.orca.screen(term))
+  if (squash(left).replace(/`/g, '').includes(head)) d.orca.send(term, '\r', false)
 }
 
 /**
@@ -220,6 +221,14 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     submitPrompt(d, term, rec.pendingPrompt, sleep)
     rec = d.store.updateTicket(identifier, (t) => ({ ...t, pendingPrompt: null }))
     return { rec, actions: [], finished: false, turnSeen: false }
+  }
+  // A stage prompt still sitting unsent (the CLI was not ready for the Enter) is submitted again.
+  if (rec.stage && rec.stages[rec.stage]?.status === 'running' && !rec.stageDoneThisTurn && agent?.state !== 'working') {
+    const left = d.orca.draft(term)
+    if (left.includes('sf-stage') && left.includes(identifier)) {
+      d.orca.send(term, '\r', false)
+      return { rec, actions: [], finished: false, turnSeen }
+    }
   }
   // A ticket's provider is chosen once, before its first stage; usage limits move later tickets only.
   // New tickets carry on round the cycle from the agent the last new ticket got, and overflow to
