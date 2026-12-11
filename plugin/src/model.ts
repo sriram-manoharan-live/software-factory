@@ -91,6 +91,7 @@ export interface ProjectRecord {
   name: string
   repo?: string
   phase?: string
+  interact?: boolean
   tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
   run?: { state: 'idle' | 'running' | 'paused' | 'done'; runs: number; level?: number | null; log: { at: number; kind: string; message: string }[] }
 }
@@ -106,6 +107,7 @@ export interface ProjectRow {
   link: string
   /** Link to the lane of the stage being worked (null when none). */
   laneLink: string | null
+  interact: boolean
   /** Dependency tree by stage: one line per ticket (icon, id, what it waits on). */
   tree: { stage: number; tickets: string[] }[]
 }
@@ -244,6 +246,7 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     stage: p.run?.level ?? null,
     planned: p.phase === 'planned',
     last: p.run?.log.at(-1)?.message ?? null,
+    interact: p.interact === true,
     tree: (p.tree?.levels ?? []).map((ids, i) => ({ stage: i + 1, tickets: ids.map((id) => line(id, p.tree?.blockedBy[id] ?? [])) })),
     link: actionCenterLink(opts.actionCenterUrl, p.id),
     laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null

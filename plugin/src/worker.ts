@@ -149,6 +149,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!['claude', 'codex', 'cursor'].includes(to)) throw new Error(`invalid agent: ${to}`)
     return act(['handoff', id, to])
   })
+  orca.panels.handle('sf.interact', ({ id, on }) => {
+    if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)
+    return act(['interact', id, on ? 'on' : 'off'])
+  })
   orca.panels.handle('sf.close', ({ id }) => {
     checkId(id)
     return act(['close', id])

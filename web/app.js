@@ -99,6 +99,7 @@ function renderProject() {
       ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
       ...runControls(p),
+      el('button', { class: `btn${p.interact ? ' primary' : ''}`, title: p.interact ? 'Agents wait for your answers' : 'Agents decide for themselves', on: { click: async () => { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/interact`, { on: !p.interact }); toast(p.interact ? 'Agents now decide for themselves' : 'Agents will now wait for your answers'); refresh() } } }, `Interact: ${p.interact ? 'on' : 'off'}`),
       el('button', { class: 'btn', disabled: !v.ready.length, on: { click: async () => { const r = await call('POST', `/api/projects/${p.id}/start-ready`, {}); toast(`Started ${r.started.join(', ') || 'nothing'}`); refresh() } } }, `▶ Start ready (${v.ready.length})`),
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
   const stats = el('div', { class: 'stats' }, ...Object.entries(STATUS).filter(([k]) => k !== 'closed').map(([k, label]) =>

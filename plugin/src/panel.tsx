@@ -260,6 +260,9 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
                   Start project
                 </Button>
               )}
+              <Button size="sm" icon="bell" variant={p.interact ? 'solid' : 'outline'} onPress={async () => report(p.name, await plugin.request('sf.interact', { id: p.id, on: !p.interact }))}>
+                {`Interact: ${p.interact ? 'on' : 'off'}`}
+              </Button>
               {/* A finished project: Replan is the main action; Redo runs it again without resetting tickets. */}
               <Button size="sm" icon="refresh" {...(p.state === 'done' ? { tone: 'accent', variant: 'solid' } : { variant: 'outline' })} onPress={() => projectAction(p, 'replan')}>
                 Replan

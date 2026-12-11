@@ -1,5 +1,6 @@
 // The conductor drives one ticket's agent through the pipeline, one stage per agent turn.
 // `decide` is pure; `conductTick` applies its actions; `conduct` loops until the ticket ends.
+import { autoAnswer } from './autonomy.ts'
 import type { FactoryConfig, StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
@@ -310,6 +311,13 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
     }
   }
   if (actions.length) syncSidebar(d, rec)
+  // Includes tickets that were already waiting. The next turn has to be seen working again before
+  // an idle pane can count as another question.
+  if (autoAnswer(d, rec)) {
+    rec = d.store.updateTicket(identifier, (t) => ({ ...t, agentDoneAt: null }))
+    syncSidebar(d, rec)
+    nextSeen = false
+  }
   return { rec, actions, finished, held, heldBy, turnSeen: nextSeen }
 }
 

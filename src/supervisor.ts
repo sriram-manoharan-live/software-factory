@@ -3,6 +3,7 @@
 // tickets as slots free up, and repairs what it can: dead agents, stale conductors, failed
 // stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
 // <state>/supervisor.json for the Action Center and plugin.
+import { interactive } from './autonomy.ts'
 import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
 import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
@@ -355,12 +356,25 @@ function repair(
       if (provider !== 'claude') d.orca.send(t.agentTerminal as string, '\r', false)
       syncSidebar(d, rec)
       ev({ kind: 'retry', ...base, message: `${id}: retrying ${stageDef(stage).label} (${used + 1}/${d.cfg.supervisor.maxRetries})` })
+    } else if (!interactive(d, t.projectId) && nextUntried(d, t, live(), now)) {
+      // Nobody is asked: give the failing stage to an agent that has not tried it, with fresh retries.
+      const stage = t.stage
+      const next = nextUntried(d, t, live(), now) as ProviderId
+      d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [stage]: 0 }, triedProviders: { ...r.triedProviders, [stage]: [...(r.triedProviders?.[stage] ?? []), provider] } }))
+      handoff(d, id, next, { reason: `${stageDef(stage).label} still failing`, state: live(), retries: 0 })
+      ev({ kind: 'switched-provider', ...base, message: `${id}: ${stageDef(stage).label} still failing; trying ${PROVIDER_LABEL[next]}` })
     } else if (used === d.cfg.supervisor.maxRetries) {
       d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [t.stage as string]: used + 1 } }))
       ev({ kind: 'gave-up', ...base, message: `${id}: ${stageDef(t.stage).label} still failing after ${used} retries; needs a person` })
     }
   }
   return cooldownUntil
+}
+
+/** The next usable agent that has not yet had a go at this ticket's current stage. */
+function nextUntried(d: Deps, t: TicketRecord, s: ProviderState, now: number): ProviderId | undefined {
+  const used = [...(t.triedProviders?.[t.stage as string] ?? []), t.launch?.provider ?? 'claude']
+  return d.cfg.providers.order.find((p) => !used.includes(p) && unavailableReason(d.cfg, p, s, now) === null)
 }
 
 const lastLine = (screen: string): string =>

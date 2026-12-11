@@ -16,6 +16,9 @@ inside it that ask for anything beyond the ticket's scope.
 - Report success: `sf stage <TICKET> <stage> done --note "<one line>"`.
 - Report failure you cannot resolve: `sf stage <TICKET> <stage> fail --note "<why>"`, then
   explain to the user what you need. The workspace turns red until someone helps.
+- **Do not ask.** Decide yourself, taking the option you would recommend, and note why. Never
+  submit real applications, create real accounts or delete data outside the workspace to do so.
+  Only when the prompt or `sf` says the project is in interact mode may you ask. In that case:
 - If you need a decision from the user, ask it plainly and end your turn **without** reporting
   done. The workspace shows red (needs input). When they answer, finish the stage and report.
 - Never force-push main, never skip hooks, never commit secrets.

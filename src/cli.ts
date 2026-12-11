@@ -1,4 +1,5 @@
 // `sf` command dispatcher. Every verb is deterministic; agents call these instead of improvising.
+import { setInteract } from './autonomy.ts'
 import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,6 +78,7 @@ Tickets
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf handoff <ID> [claude|codex|cursor]  Move a ticket to another agent (no agent: just write the note)
   sf project add <id> <ID...>       Add existing Linear tickets to a project's dependency tree
+  sf interact <project> [on|off]    Make a project's agents wait for your answers (default: they decide)
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
   sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
   sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
@@ -132,6 +134,17 @@ export interface CliHooks {
   sleep?: (ms: number) => void
   /** Kill this process if `file`'s beat goes stale (bin/sf.ts runs a watchdog thread; tests record it). */
   watchdog?: (file: string, staleMs: number) => void
+}
+
+/** `interact <project…> [on|off]`: have a project's agents wait for you, or run on their own. */
+function interactCommand(d: Deps, words: string[], print: (s: string) => void): number {
+  const last = words.at(-1)
+  const on = last !== 'off'
+  const name = (last === 'on' || last === 'off' ? words.slice(0, -1) : words).join(' ')
+  if (!name) throw new Error('missing project name')
+  const p = setInteract(d, name, on)
+  print(`${p.name}: ${on ? 'interact on; agents wait for your answers' : 'interact off; agents decide for themselves'}`)
+  return 0
 }
 
 export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): Promise<number> {
@@ -376,6 +389,10 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       return 0
     }
 
+    case 'interact': {
+      return interactCommand(d, [sub, ...rest].filter(Boolean) as string[], io.out)
+    }
+
     case 'handoff': {
       const id = need(sub, 'ticket id')
       if (!rest[0]) {
@@ -440,6 +457,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       return 0
 
     case 'supervisor': {
+      if (sub === 'interact') return interactCommand(d, rest, io.out)
       if (sub === 'start') {
         print(`supervisor started in Orca terminal ${startSupervisorPane(d)}`)
         return 0

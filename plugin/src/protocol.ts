@@ -18,6 +18,8 @@ declare module 'orca' {
     'sf.openProject': { input: { id: string }; output: { ok: boolean; message: string } }
     /** Move a ticket to another agent, mid-stage if need be. */
     'sf.handoff': { input: { id: string; to: string }; output: { ok: boolean; message: string } }
+    /** Whether a project's agents wait for answers or decide for themselves. */
+    'sf.interact': { input: { id: string; on: boolean }; output: { ok: boolean; message: string } }
     /** Remove a done ticket's workspace. */
     'sf.close': { input: { id: string }; output: { ok: boolean; message: string } }
   }

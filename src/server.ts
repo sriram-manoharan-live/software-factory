@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { setInteract } from './autonomy.ts'
 import { projectDocs } from './docs.ts'
 import { handoff } from './handoff.ts'
 import { STAGE_IDS } from './config.ts'
@@ -84,6 +85,10 @@ export function api(d: Deps, cache: ViewCache, method: string, path: string, bod
     cache.clear()
     if (verb === 'replan') return { status: 200, body: replanProject(d, id, typeof body.goal === 'string' ? body.goal : undefined) }
     return { status: 200, body: verb === 'start' ? startProject(d, id) : verb === 'pause' ? pauseProject(d, id) : resumeProject(d, id) }
+  }
+  if (method === 'POST' && res === 'projects' && id && verb === 'interact') {
+    cache.clear()
+    return { status: 200, body: setInteract(d, id, body.on === true) }
   }
   if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {
     cache.clear()

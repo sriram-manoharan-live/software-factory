@@ -126,6 +126,12 @@ the first time it is planned. It is never worked: the factory leaves it out of t
 - **Parallel agents:** every ticket whose dependencies are done can run, up to `supervisor.maxAgents`.
   One agent takes up to `providers.maxPerProvider` (4) of them; the rest start on the next usable
   agent, so Claude and Codex work at the same time.
+- **No questions by default:** when an agent stops to ask, the factory tells it to take its own
+  recommendation; permission prompts are approved, except destructive ones, real application
+  submissions and account creation, which are declined. A stage that still fails after its retries
+  moves to an agent that has not tried it. To be asked instead, run `sf interact <project>` (or
+  `sf supervisor interact <project>`), or use **Interact** on the project page or plugin;
+  `sf interact <project> off` goes back.
 - **Decisions:** when an agent needs you, the conductor captures what it's asking: the permission
   prompt (command plus numbered options), a choice, or its question. The Action Center lists them
   under *Decisions needed* and the plugin shows them on the ticket card. Option buttons press that
