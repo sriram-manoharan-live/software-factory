@@ -165,7 +165,11 @@ test('supervisor schedules ready tickets one at a time under the cap, spaced out
   tick()
   const run = d.store.getProject('p1')!.run!
   assert.equal(run.state, 'done')
-  assert.match(run.log.at(-1)!.message, /^run 1 finished: all 3 tickets done$/)
+  assert.match(run.log.at(-2)!.message, /^run 1 finished: all 3 tickets done$/)
+  // ...and the whole project's final QA agent opens in its repo
+  assert.equal(run.log.at(-1)!.message, 'final QA started')
+  assert.equal(run.qa!.state, 'running')
+  assert.match(d.world.terminals[run.qa!.terminal!].command, /'\/sf-project-qa p1'$/)
   // a supervisor started by another process keeps its own startedAt
   assert.equal(tick().status.startedAt, r.status.startedAt)
   d.store.putDoc('supervisor', { ...d.store.getDoc<SupervisorStatus>('supervisor'), pid: -1 })

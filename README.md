@@ -183,11 +183,27 @@ each open feature PR into it. It records conflicts and each feature's diff and c
 `.sf/combo/<id>.json`, then starts `/sf-combo-test`. That agent runs the full suite, each feature's
 tests, and their interactions, then `sf combo-report` posts the result to every ticket involved.
 
+## Final QA
+
+When every ticket of a project run is done, the factory opens **`/sf-project-qa`** in the project's
+repo (turn it off with `pipeline.finalQa: false`). That agent tests the finished product end to
+end as a user would: every flow in the scope and every observable acceptance criterion, plus edge
+cases. It uses **dummy data only**, a throwaway Ethereal inbox for email verification codes (with
+a local mock site that sends them), and never submits, signs up or sends anything on a real
+third-party site. It records screenshots and video of every browser flow, then
+`sf project qa-report <id> report.json <files…>` uploads them to the `sf-recordings` branch,
+posts a PASS/FAIL scenario table with evidence links to the project's summary ticket, and
+attaches the videos. Failures become follow-up tickets.
+
+The Action Center (project header) and the Orca plugin (Projects) show *final QA running / passed
+/ failed* with counts, and offer **Run final QA** (again) for a finished project; the CLI is
+`sf project qa <id>`.
+
 > 📐 **Architecture, tech stack and flow diagrams:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Skills
 
-The factory ships six Claude Code skills (in `skills/`). `sf install` links them into
+The factory ships seven Claude Code skills (in `skills/`). `sf install` links them into
 `~/.claude/skills`. Agents run them; every change to Linear, GitHub, Orca or factory state goes
 through a deterministic `sf` command, never through the agent improvising.
 
@@ -200,6 +216,7 @@ Linear project started
               └─ /sf-plan-project ──► tickets + dependencies in Linear
                     └─ per ticket, per stage: /sf-stage  (QA stage: /sf-manual-qa)
                           └─ on demand, several features together: /sf-combo-test
+                    └─ every ticket done: /sf-project-qa (whole project, screenshots + video)
 ```
 
 | # | Skill name | Started by | Model / effort | What it does | Output | `sf` commands it uses |
@@ -210,6 +227,7 @@ Linear project started
 | 4 | **`sf-stage`** | The ticket's conductor, once per stage | per stage (`models`), with provider failover | Runs exactly one pipeline stage of one ticket (table below), reports it with `sf stage`, ends its turn. Commit & push opens the PR; Merge is done by the factory | code, commits, PR | `sf stage`, `sf pr open`, `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` |
 | 5 | **`sf-manual-qa`** | `sf-stage <ID> qa` | Sonnet, fresh session | Turns acceptance criteria and edge cases into test cases, actually runs every one (CLI, server, browser), records actual output | PASS/FAIL table on the ticket's Linear issue | `sf qa-report` |
 | 6 | **`sf-combo-test`** | `sf combo <project> [IDs]` | QA model | Tests several features together on latest main: full suite, each feature's tests, their interactions; reports conflicts per feature | summary comment on every ticket in the combination | `sf combo-report` |
+| 7 | **`sf-project-qa`** | The run finishing (every ticket done), **Run final QA**, or `sf project qa <id>` | QA model | Manually tests the whole finished project with dummy data: every scenario, a throwaway inbox for codes, no real submissions; records screenshots and video | PASS/FAIL scenario table with evidence on the summary ticket; follow-up tickets for failures | `sf project qa-report` |
 
 Claude Code built-ins the stages use: `/simplify`, `/security-review`, `/code-review`, `/compact`,
 and the advisor (or an Opus subagent when no advisor tool is available).

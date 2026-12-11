@@ -61,7 +61,16 @@ export interface FactoryConfig {
    * questionGraceMs: how long a turn must stay ended (without the stage reported) before it counts as a question.
    * autoClose: when a ticket finishes, close its agent pane and remove its workspace if all of its work is on GitHub.
    */
-  pipeline: { autoMerge: boolean; autoStartReady: boolean; autoClose: boolean; pollMs: number; questionGraceMs: number; autonomous: boolean }
+  pipeline: {
+    autoMerge: boolean
+    autoStartReady: boolean
+    autoClose: boolean
+    pollMs: number
+    questionGraceMs: number
+    autonomous: boolean
+    /** When every ticket of a project run is done, open an agent that manually tests the whole project (skill sf-project-qa). */
+    finalQa: boolean
+  }
   supervisor: {
     /** Most agents running at once across all projects (Action Center can override it live). */
     maxAgents: number
@@ -151,7 +160,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true },
+    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true, finalQa: true },
     supervisor: {
       maxAgents: 3,
       tickMs: 30_000,

@@ -14,6 +14,7 @@ import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
 import { projectReport } from './report.ts'
+import { launchProjectQa, parseQaReport, postProjectQa } from './projectqa.ts'
 import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
 import { postScope, startPlanning, startScoping } from './scope.ts'
 import { actionCenterLink, startWebPane, actOnTicket, answerTicket, adoptPlanTickets, archiveTicket, bootstrapProject, linkProject, closeTicket, detectNewProjects, markPlanned, postQaReport, projectView, reportStage, startReady, startTicket, type Deps } from './factory.ts'
@@ -69,6 +70,8 @@ Projects
   sf project scope-post <id> <file> Post a scope to the summary ticket
   sf project plan <id>              Open the planner (skill sf-plan-project)
   sf project record <id> [files...] [--run <n>]   Upload test assets and post the run report to the summary ticket
+  sf project qa <id>                Open the final QA agent (skill sf-project-qa); starts by itself when a run finishes
+  sf project qa-report <id> <report.json> [files...]   Post final QA results with screenshots/video to the summary ticket
   sf plan validate <plan.json>
   sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
@@ -260,6 +263,17 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         const r = recordRun(d, id, rest.slice(1), typeof flags.run === 'string' ? Number(flags.run) : undefined)
         print(`recorded on ${r.ticket}${r.assets.length ? `\n${r.assets.map((a) => `  ${a.url}`).join('\n')}` : ''}`)
         return 0
+      }
+      if (sub === 'qa') {
+        print(`final QA agent opened in Orca terminal ${launchProjectQa(d, need(rest[0], 'projectId'))}`)
+        return 0
+      }
+      if (sub === 'qa-report') {
+        const id = need(rest[0], 'projectId')
+        const report = parseQaReport(JSON.parse(readFileSync(need(rest[1], 'report.json'), 'utf8')))
+        const qa = postProjectQa(d, id, report, rest.slice(2))
+        print(`final QA ${qa.state}: ${qa.passed} passed, ${qa.failed} failed; posted to ${qa.ticket}${qa.assets?.length ? `\n${qa.assets.map((a) => `  ${a.url}`).join('\n')}` : ''}`)
+        return qa.state === 'passed' ? 0 : 2
       }
       if (sub === 'report') {
         const id = need(rest[0], 'projectId')

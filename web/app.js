@@ -80,7 +80,7 @@ async function loadProjects() {
     ...state.projects.map((p) =>
       el('li', {}, el('button', { 'aria-current': p.id === state.current, on: { click: () => openProject(p.id) } },
         p.name,
-        el('div', { class: 'sub' }, `${p.run?.state && p.run.state !== 'idle' ? p.run.state : p.phase} · ${p.active} active · ${p.done} done`, p.needsInput ? el('span', { style: 'color:var(--s-needs_input)' }, ` · ${p.needsInput} need input`) : null)))
+        el('div', { class: 'sub' }, `${p.run?.state && p.run.state !== 'idle' ? p.run.state : p.phase} · ${p.active} active · ${p.done} done${p.run?.qa ? ` · QA ${p.run.qa.state}` : ''}`, p.needsInput ? el('span', { style: 'color:var(--s-needs_input)' }, ` · ${p.needsInput} need input`) : null)))
     )
   )
 }
@@ -214,16 +214,35 @@ async function projectAction(id, verb) {
   loadProjects()
 }
 
+const QA_COLOR = { running: 'var(--s-running)', passed: 'var(--s-done)', failed: 'var(--s-failed)' }
+
+/** Final QA: shown once a run has finished (it starts by itself then) or once it has ever run. */
+function qaControls(p) {
+  const run = p.run ?? { state: 'idle' }
+  const qa = run.qa
+  if (!qa && run.state !== 'done') return []
+  const label = !qa ? 'final QA not run' : qa.state === 'running' ? 'final QA running' : `final QA ${qa.state} · ${qa.passed ?? 0} passed, ${qa.failed ?? 0} failed`
+  const badge = el('span', { class: 'dot runstate', style: `--c:${qa ? QA_COLOR[qa.state] : 'var(--s-blocked)'}`, title: qa?.summary ?? 'Tests the whole finished project end to end, with screenshots and video' }, label)
+  const start = async () => {
+    try { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/qa`, {}); toast('Final QA agent opened in Orca') } catch (e) { toast(e.message) }
+    refresh()
+    loadProjects()
+  }
+  const results = qa?.ticket ? linearLink({ id: p.id }) : null
+  return [badge, results ? el('span', { class: 'muted' }, 'results on the ', results) : null, el('button', { class: `btn${run.state === 'done' && qa?.state !== 'running' ? ' primary' : ''}`, disabled: qa?.state === 'running', on: { click: start } }, qa ? '🧪 Run final QA again' : '🧪 Run final QA')].filter(Boolean)
+}
+
 function runControls(p) {
   const run = p.run ?? { state: 'idle', runs: 0 }
   const badge = el('span', { class: 'dot runstate', style: `--c:${RUN_COLOR[run.state]}` }, `${run.state}${run.runs ? ` · run ${run.runs}` : ''}${run.state === 'running' && run.level != null ? ` · stage ${run.level + 1}` : ''}`)
   const b = (label, verb, primary) => el('button', { class: `btn${primary ? ' primary' : ''}`, on: { click: () => projectAction(p.id, verb) } }, label)
   // A finished project: Replan is the main action; Redo runs it again without resetting tickets.
-  if (run.state === 'done') return [badge, b('↻ Replan', 'replan', true), b('▶ Redo project', 'start')]
+  if (run.state === 'done') return [badge, b('↻ Replan', 'replan', true), b('▶ Redo project', 'start'), ...qaControls(p)]
   return [
     badge,
     run.state === 'running' ? b('⏸ Pause', 'pause') : run.state === 'paused' ? b('▶ Resume', 'resume', true) : b('▶ Start project', 'start', true),
-    b('↻ Replan', 'replan')
+    b('↻ Replan', 'replan'),
+    ...qaControls(p)
   ]
 }
 

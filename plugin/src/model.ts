@@ -95,7 +95,13 @@ export interface ProjectRecord {
   phase?: string
   interact?: boolean
   tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
-  run?: { state: 'idle' | 'running' | 'paused' | 'done'; runs: number; level?: number | null; log: { at: number; kind: string; message: string }[] }
+  run?: {
+    state: 'idle' | 'running' | 'paused' | 'done'
+    runs: number
+    level?: number | null
+    log: { at: number; kind: string; message: string }[]
+    qa?: { state: 'running' | 'passed' | 'failed'; passed?: number; failed?: number; summary?: string }
+  }
 }
 
 export interface ProjectRow {
@@ -117,6 +123,8 @@ export interface ProjectRow {
   linearUrl: string | null
   /** Dependency tree by stage: one line per ticket (icon, id, what it waits on). */
   tree: { stage: number; tickets: string[] }[]
+  /** Final QA of the whole project (null until a run finishes or it is started by hand). */
+  qa: { state: 'running' | 'passed' | 'failed'; label: string; summary: string | null } | null
 }
 
 export interface AgentCycle {
@@ -263,7 +271,14 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
     interact: p.interact === true,
     tree: (p.tree?.levels ?? []).map((ids, i) => ({ stage: i + 1, tickets: ids.map((id) => line(id, p.tree?.blockedBy[id] ?? [])) })),
     link: actionCenterLink(opts.actionCenterUrl, p.id),
-    laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null
+    laneLink: p.run?.level != null ? actionCenterLink(opts.actionCenterUrl, p.id, 'stage', p.run.level + 1) : null,
+    qa: p.run?.qa
+      ? {
+          state: p.run.qa.state,
+          label: p.run.qa.state === 'running' ? 'Final QA running' : `Final QA ${p.run.qa.state}: ${p.run.qa.passed ?? 0} passed, ${p.run.qa.failed ?? 0} failed`,
+          summary: p.run.qa.summary ?? null
+        }
+      : null
   }))
   const cycle = providers.length
     ? { current: rotation ?? providers[0].id, strategy, agents: providers.map((a) => ({ id: a.id, label: PROVIDER_LABEL[a.id] ?? a.id, pct: a.pct, unavailable: a.unavailable })) }

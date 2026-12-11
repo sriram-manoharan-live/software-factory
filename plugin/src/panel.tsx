@@ -44,6 +44,7 @@ const STAGE_ICON: Record<string, 'check' | 'play' | 'error' | 'next'> = { done: 
 const CHIP_TONE: Record<TicketStatus, 'warning' | 'danger' | 'success' | 'accent' | 'neutral'> = { running: 'warning', needs_input: 'danger', failed: 'danger', done: 'success', closed: 'success', ready: 'accent', blocked: 'neutral' }
 const CHIPS: TicketStatus[] = ['running', 'needs_input', 'failed', 'ready', 'blocked', 'done']
 const RUN_TONE = { idle: 'neutral', running: 'warning', paused: 'danger', done: 'success' } as const
+const QA_TONE = { running: 'warning', passed: 'success', failed: 'danger' } as const
 
 async function loadContext(): Promise<void> {
   try {
@@ -69,7 +70,7 @@ async function reply(id: string, text: string): Promise<void> {
   if (r.ok) set(answer, '')
 }
 
-async function projectAction(p: ProjectRow, action: 'start' | 'pause' | 'resume' | 'replan'): Promise<void> {
+async function projectAction(p: ProjectRow, action: 'start' | 'pause' | 'resume' | 'replan' | 'qa'): Promise<void> {
   report(p.name, await plugin.request('sf.project', { id: p.id, action }))
 }
 
@@ -249,6 +250,11 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
                 {p.last}
               </Text>
             ) : null}
+            {p.qa ? (
+              <Text size="xs" tone={QA_TONE[p.qa.state]}>
+                {p.qa.summary ? `${p.qa.label} · ${p.qa.summary}` : p.qa.label}
+              </Text>
+            ) : null}
             <Row gap="sm" wrap>
               <Link onPress={async () => report(p.name, await plugin.request('sf.openProject', { id: p.id }))}>Tree & docs in Orca</Link>
               <Link onPress={() => shell.openExternal(p.link)}>Project panel</Link>
@@ -288,6 +294,12 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
               {p.state === 'done' ? (
                 <Button size="sm" icon="play" variant="outline" onPress={() => projectAction(p, 'start')}>
                   Redo project
+                </Button>
+              ) : null}
+              {/* Final QA starts by itself when a run finishes; this runs it (again) by hand. */}
+              {p.state === 'done' || p.qa ? (
+                <Button size="sm" icon="play" variant="outline" disabled={p.qa?.state === 'running'} onPress={() => projectAction(p, 'qa')}>
+                  {p.qa ? 'Run final QA again' : 'Run final QA'}
                 </Button>
               ) : null}
             </Row>

@@ -134,7 +134,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
   orca.panels.handle('sf.project', ({ id, action, goal }) => {
     if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`invalid project id: ${id}`)
-    if (!['start', 'pause', 'resume', 'replan'].includes(action)) throw new Error(`invalid action: ${action}`)
+    if (!['start', 'pause', 'resume', 'replan', 'qa'].includes(action)) throw new Error(`invalid action: ${action}`)
     return act(['project', action, id, ...(action === 'replan' && goal?.trim() ? ['--goal', goal.trim()] : [])])
   })
   orca.panels.handle('sf.openProject', async ({ id }) => {

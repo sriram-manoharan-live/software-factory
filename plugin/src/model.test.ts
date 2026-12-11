@@ -100,6 +100,13 @@ test('agent labels and Action Center deep links', () => {
   assert.equal(snapshot.projects[0].laneLink, 'http://127.0.0.1:4777/#p1/stage/2')
   assert.equal(snapshot.projects[2].laneLink, null)
   assert.equal(toRow(tickets[0], {}, 60).link, '/#p1/ticket/SRI-1')
+  // final QA: none until it runs; then its state, counts and summary
+  assert.equal(snapshot.projects[0].qa, null)
+  const qaRows = (qa: NonNullable<NonNullable<(typeof projects)[0]['run']>['qa']>) =>
+    buildSnapshot(tickets, [{ ...projects[0], run: { ...projects[0].run, state: 'done' as const, qa } }], { actionCenterUrl: 'http://h', compactWarnPct: 60 }).projects[0].qa
+  assert.deepEqual(qaRows({ state: 'running' }), { state: 'running', label: 'Final QA running', summary: null })
+  assert.deepEqual(qaRows({ state: 'passed', passed: 9, failed: 0, summary: 'All good' }), { state: 'passed', label: 'Final QA passed: 9 passed, 0 failed', summary: 'All good' })
+  assert.equal(qaRows({ state: 'failed' })?.label, 'Final QA failed: 0 passed, 0 failed')
 })
 
 test('progress: x/13 only for tickets that went through the pipeline', () => {

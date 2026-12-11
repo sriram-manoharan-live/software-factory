@@ -9,7 +9,7 @@ import type { AgentState, TicketStatus } from './status.ts'
 
 export interface RunLogEntry {
   at: number
-  kind: 'started' | 'stage' | 'paused' | 'resumed' | 'replan' | 'finished'
+  kind: 'started' | 'stage' | 'paused' | 'resumed' | 'replan' | 'finished' | 'qa'
   message: string
 }
 
@@ -22,6 +22,22 @@ export interface ProjectRun {
   /** Dependency stage (0-based level) currently being worked. */
   level?: number | null
   log: RunLogEntry[]
+  /** Final QA of the whole project, started when every ticket is done (or by hand). */
+  qa?: ProjectQa
+}
+
+/** End-to-end manual QA of a finished project: every scenario, with screenshots and video. */
+export interface ProjectQa {
+  state: 'running' | 'passed' | 'failed'
+  startedAt: number
+  finishedAt?: number
+  terminal?: string
+  passed?: number
+  failed?: number
+  summary?: string
+  /** Linear ticket the results were posted to (the project's summary ticket). */
+  ticket?: string
+  assets?: { name: string; url: string }[]
 }
 
 export interface ProjectRecord {

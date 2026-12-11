@@ -7,6 +7,7 @@ import { shq, type Deps, type ProjectView } from './factory.ts'
 import type { ProjectRecord, ProjectRun, RunLogEntry } from './state.ts'
 import { projectReport } from './report.ts'
 import { postToSummary } from './summary.ts'
+import { launchProjectQa } from './projectqa.ts'
 
 export function runOf(p: ProjectRecord): ProjectRun {
   return p.run ?? { state: 'idle', runs: 0, log: [] }
@@ -85,6 +86,14 @@ export function advance(d: Deps, view: ProjectView): string[] {
       postToSummary(d, id, projectReport(d, id, run.runs))
     } catch {
       // the report is best effort; the run is finished either way
+    }
+    // Every ticket passed its own QA; now test the whole project end to end.
+    if (d.cfg.pipeline.finalQa) {
+      try {
+        launchProjectQa(d, id)
+      } catch (e) {
+        update(d, id, (r) => r, { kind: 'qa', message: `final QA could not start: ${(e as Error).message}` })
+      }
     }
     return []
   }
