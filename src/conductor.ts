@@ -255,7 +255,9 @@ export function conductTick(d: Deps, identifier: string, turnSeen: boolean, opts
   const heldBy = !wantsStage ? null : projectPaused(d, rec.projectId) ? 'project paused' : isPaused(d, now) ? 'supervisor paused for usage limits' : waiting ? 'agent rate limited' : null
   const held = heldBy !== null
   if (held) actions = []
-  else if (cycleAt) d.store.putDoc('rotation', { provider: cycleAt })
+  // A turn cut short by a usage limit is not a question: nobody, person or factory, answers it.
+  else if (waiting) actions = actions.filter((a) => !(a.kind === 'status' && a.status === 'needs_input'))
+  if (!held && cycleAt) d.store.putDoc('rotation', { provider: cycleAt })
   rec = d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: now, agentState: obs.agent, agentDoneAt: doneAt, contextTokens: tokens, sessionId: agent?.sessionId ?? t.sessionId ?? null }))
   let nextSeen = seen
   let finished = false

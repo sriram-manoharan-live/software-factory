@@ -6,7 +6,7 @@
 import { interactive } from './autonomy.ts'
 import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
-import { apiErrorForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
+import { apiErrorForCwd, codexLimitForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
 import { pathSelector, type Usage } from './orca.ts'
@@ -123,6 +123,7 @@ export interface TickOptions {
   /** Whether a process id is alive (a conductor process still running is not restarted). */
   pidAlive?: (pid: number) => boolean
   readApiError?: (cwd: string) => RateLimitHit | null
+  readCodexLimit?: (cwd: string) => (RateLimitHit & { until: number | null }) | null
 }
 
 export interface TickReport {
@@ -143,11 +144,12 @@ export function superviseTick(d: Deps, opts: TickOptions = {}): TickReport {
   const usage = d.orca.usage()
   const limits: Partial<Record<ProviderId, number>> = Object.fromEntries(Object.entries(prev?.providerLimits ?? {}).filter(([, until]) => (until as number) > now))
   const pstate = (opts.providers ?? providerState)(d)
+  const readCodexLimit = opts.readCodexLimit ?? ((cwd: string) => codexLimitForCwd(cwd, d.orca.codexHome() ?? undefined, now))
   const live = (): ProviderState => ({ ...pstate, limitedUntil: { ...pstate.limitedUntil, ...limits } })
 
   for (const t of activeTickets(d)) {
     try {
-      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live, opts.readApiError ?? apiErrorForCwd)
+      cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live, opts.readApiError ?? apiErrorForCwd, readCodexLimit)
     } catch (e) {
       ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
     }
@@ -253,7 +255,8 @@ function repair(
   ev: (e: Omit<SupervisorEvent, 'at'>) => void,
   limits: Partial<Record<ProviderId, number>>,
   live: () => ProviderState,
-  readApiError: (cwd: string) => RateLimitHit | null
+  readApiError: (cwd: string) => RateLimitHit | null,
+  readCodexLimit: (cwd: string) => (RateLimitHit & { until: number | null }) | null
 ): number | null {
   const id = t.identifier
   const base = { ticket: id, project: t.projectId }
@@ -294,24 +297,25 @@ function repair(
     restartConductor(d, t)
     ev({ kind: 'restarted-conductor', ...base, message: `${id}: conductor ${stale ? 'stalled' : 'had exited'}; restarted` })
   }
-  // 3. Rate limit (read from Claude's transcript): this ticket keeps its agent and waits for the
+  // 3. Rate limit (read from Claude's transcript or Codex's session log): this ticket keeps its agent and waits for the
   // reset, then is nudged on. Tickets started meanwhile go to another provider; only when none can
   // take them does everything pause.
-  const hit = t.worktreePath && provider === 'claude' ? readRateLimit(t.worktreePath) : null
+  const codexHit = t.worktreePath && provider === 'codex' ? readCodexLimit(t.worktreePath) : null
+  const hit = t.worktreePath && provider === 'claude' ? readRateLimit(t.worktreePath) : codexHit
   if (hit) {
     // The reset time is relative to when the limit was hit: once it has passed, the same message
     // must not be read as "tomorrow at that time".
-    const until = resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
+    const until = codexHit?.until ?? resetTimeFrom(hit.text, hit.at || now) ?? hit.at + d.cfg.supervisor.rateLimitCooldownMs
     if (until > now) {
-      limits.claude = Math.max(limits.claude ?? 0, until)
+      limits[provider] = Math.max(limits[provider] ?? 0, until)
       if (t.rateLimitedUntil !== until) {
         d.store.updateTicket(id, (r) => ({ ...r, rateLimitedUntil: until }))
         ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
       }
-      return fallbackAvailable(d.cfg, live(), 'claude', now) ? cooldownUntil : Math.max(cooldownUntil ?? 0, until)
+      return fallbackAvailable(d.cfg, live(), provider, now) ? cooldownUntil : Math.max(cooldownUntil ?? 0, until)
     }
     if (t.stage) {
-      d.orca.send(t.agentTerminal as string, stagePrompt(id, t.stage))
+      d.orca.send(t.agentTerminal as string, providerPrompt(provider, id, t.stage, d.factoryRoot, false))
       ev({ kind: 'resumed', ...base, message: `${id}: rate limit lifted; resumed ${stageDef(t.stage).label}` })
     }
     return cooldownUntil

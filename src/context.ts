@@ -1,6 +1,6 @@
 // Context-window usage of a Claude Code session, read from its transcript on disk.
 // Used for compaction reminders and the "compact at N tokens" policy.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -150,4 +150,55 @@ export function apiErrorFromTranscript(text: string): RateLimitHit | null {
 export function apiErrorForCwd(cwd: string, claudeHome?: string): RateLimitHit | null {
   const t = latestTranscript(claudeProjectDir(cwd, claudeHome))
   return t ? apiErrorFromTranscript(readFileSync(t, 'utf8')) : null
+}
+
+/**
+ * A Codex session whose latest turn ended on its usage limit: `until` is when the exhausted window
+ * resets, as Codex reports it. A later turn (started or finished) means it is no longer limited.
+ */
+export function codexLimitFromRollout(text: string): (RateLimitHit & { until: number | null }) | null {
+  const lines = text.split('\n')
+  let hit: (RateLimitHit & { until: number | null }) | null = null
+  for (let i = lines.length - 1; i >= 0; i--) {
+    type Window = { used_percent?: number; resets_at?: number } | null
+    let row: { type?: string; timestamp?: string; payload?: { type?: string; error?: { message?: string; codex_error_info?: unknown } | null; rate_limits?: { primary?: Window; secondary?: Window } | null } }
+    try {
+      row = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    const p = row.payload
+    if (row.type !== 'event_msg' || !p) continue
+    if (!hit) {
+      if (p.type === 'task_started') return null
+      if (p.type !== 'task_complete') continue
+      if (p.error?.codex_error_info !== 'usage_limit_exceeded') return null
+      hit = { at: Date.parse(row.timestamp ?? '') || 0, text: p.error.message ?? 'usage limit', until: null }
+    } else {
+      const full = [p.rate_limits?.primary, p.rate_limits?.secondary].filter((w) => (w?.used_percent ?? 0) >= 99 && w?.resets_at)
+      if (full.length) return { ...hit, until: Math.max(...full.map((w) => w!.resets_at! * 1000)) }
+    }
+  }
+  return hit
+}
+
+/** The newest interactive Codex session in `cwd` touched in the last week, read for a limit hit. */
+export function codexLimitForCwd(cwd: string, codexHome = join(homedir(), '.codex'), now = Date.now()): ReturnType<typeof codexLimitFromRollout> {
+  const root = join(codexHome, 'sessions')
+  if (!existsSync(root)) return null
+  const recent = (readdirSync(root, { recursive: true }) as string[])
+    .filter((f) => f.endsWith('.jsonl'))
+    .map((f) => ({ f: join(root, f), t: statSync(join(root, f)).mtimeMs }))
+    .filter((x) => now - x.t < 7 * 86_400_000)
+    .sort((a, b) => b.t - a.t)
+  // Only the head (session_meta) is read to pick the file: these logs grow to many megabytes.
+  const head = Buffer.alloc(8192)
+  for (const { f } of recent) {
+    const fd = openSync(f, 'r')
+    const meta = head.toString('utf8', 0, readSync(fd, head, 0, head.length, 0)).split('\n')[0]
+    closeSync(fd)
+    // `codex exec` runs are one-off reviews, not the ticket's agent.
+    if (meta.includes(`"cwd":${JSON.stringify(cwd)}`) && !meta.includes('"source":"exec"')) return codexLimitFromRollout(readFileSync(f, 'utf8'))
+  }
+  return null
 }

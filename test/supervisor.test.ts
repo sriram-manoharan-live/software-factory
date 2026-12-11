@@ -1,12 +1,13 @@
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runCli } from '../src/cli.ts'
 import { comboSummary, comboTickets, launchComboAgent, postComboReport, prepareCombo, TEST_FILE, type ComboManifest } from '../src/combo.ts'
 import { conduct, conductTick, pidAlive } from '../src/conductor.ts'
 import { validateConfig, defaultConfig } from '../src/config.ts'
-import { claudeProjectDir, rateLimitForCwd, rateLimitFromTranscript, resetTimeFrom } from '../src/context.ts'
+import { claudeProjectDir, codexLimitForCwd, codexLimitFromRollout, rateLimitForCwd, rateLimitFromTranscript, resetTimeFrom } from '../src/context.ts'
 import type { RunResult } from '../src/exec.ts'
 import { bootstrapProject, markPlanned, projectView, startTicket } from '../src/factory.ts'
 import { startProject } from '../src/projectrun.ts'
@@ -735,4 +736,56 @@ test('a conductor whose process is alive is not restarted; stale cooldowns are n
   r = superviseTick(d, { now: () => 5000, readRateLimit: () => null, pidAlive: () => true })
   assert.equal(r.status.paused, false)
   assert.ok(r.events.some((e) => e.kind === 'unpaused'))
+})
+
+test('Codex usage limit mid-ticket: read from its session log, the ticket waits for the reset, then carries on', () => {
+  const roll = (...rows: object[]) => rows.map((r) => JSON.stringify(r)).join('\n')
+  const ev = (payload: object, timestamp = '2026-12-10T14:20:09Z') => ({ type: 'event_msg', timestamp, payload })
+  const full = ev({ type: 'token_count', rate_limits: { primary: { used_percent: 99, resets_at: 2000 }, secondary: { used_percent: 23, resets_at: 9000 } } })
+  const failed = ev({ type: 'task_complete', error: { message: 'You’ve hit your usage limit.', codex_error_info: 'usage_limit_exceeded' } })
+  const other = ev({ type: 'token_count', rate_limits: { primary: null, secondary: null } })
+  assert.deepEqual(codexLimitFromRollout(roll(full, other, failed) + '\njunk\n'), { at: Date.parse('2026-12-10T14:20:09Z'), text: 'You’ve hit your usage limit.', until: 2_000_000 })
+  assert.deepEqual(codexLimitFromRollout(roll({ type: 'event_msg', payload: { type: 'task_complete', error: { codex_error_info: 'usage_limit_exceeded' } } })), { at: 0, text: 'usage limit', until: null })
+  assert.equal(codexLimitFromRollout(roll(failed, ev({ type: 'task_started' }))), null, 'a newer turn')
+  assert.equal(codexLimitFromRollout(roll(failed, ev({ type: 'task_complete' }))), null, 'a later turn succeeded')
+  assert.equal(codexLimitFromRollout(roll({ type: 'session_meta', payload: {} })), null)
+
+  const home = mkdtempSync(join(tmpdir(), 'codex-'))
+  assert.equal(codexLimitForCwd('/w', home), null)
+  mkdirSync(join(home, 'sessions', '2026'), { recursive: true })
+  writeFileSync(join(home, 'sessions', '2026', 'a.jsonl'), roll({ type: 'session_meta', payload: { cwd: '/w' } }, failed))
+  writeFileSync(join(home, 'sessions', '2026', 'b.jsonl'), roll({ type: 'session_meta', payload: { cwd: '/w', source: 'exec' } }))
+  assert.equal(codexLimitForCwd('/w', home)?.text, 'You’ve hit your usage limit.')
+  assert.equal(codexLimitForCwd('/elsewhere', home), null)
+  assert.equal(codexLimitForCwd('/w', home, Date.now() + 30 * 86_400_000), null, 'old sessions are ignored')
+  assert.equal(codexLimitFromRollout(roll({ type: 'event_msg' }, failed, { type: 'other' }))?.until, null)
+  assert.equal(codexLimitFromRollout(roll({ type: 'event_msg', payload: { type: 'token_count', rate_limits: null } }, { type: 'event_msg', payload: { type: 'agent_message' } }, failed, { type: 'event_msg', payload: { type: 'agent_message' } }))?.until, null)
+
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', status: 'running', conductorBeat: 1000, launch: { ...t.launch!, provider: 'codex' }, stages: { implement: { status: 'running' } } }))
+  const hit = { at: 500, text: 'You’ve hit your usage limit.', until: 5000 }
+  const tick = (now: number) => superviseTick(d, { now: () => now, readRateLimit: noRate, readCodexLimit: () => hit, providers: () => ({ installed: { claude: true, codex: true }, signedIn: { codex: true }, usage: { claude: { pct: 1, resetsAt: null }, codex: { pct: 1, resetsAt: null }, cursor: { pct: null, resetsAt: null } }, limitedUntil: {} }) })
+  const first = tick(1000)
+  assert.ok(first.events.some((e) => e.kind === 'rate-limited'))
+  assert.equal(first.status.providerLimits.codex, 5000)
+  assert.ok(tick(6000).events.some((e) => e.kind === 'resumed'))
+  assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, /stage "implement" of ticket SRI-1/)
+})
+
+test('conductor: a turn ended by a usage limit is not treated as a question', () => {
+  let clock = 1_000
+  const d = seeded(() => clock)
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', status: 'running', stages: { implement: { status: 'running' } } }))
+  d.world.agents.push({ state: 'done', worktreeId: `repo-1::${rec.worktreePath}`, terminalHandle: rec.agentTerminal!, sessionId: 's' })
+  d.store.putDoc('supervisor', { providerLimits: { claude: 10_000_000 } })
+  const tick = () => conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  tick()
+  clock = 100_000
+  assert.deepEqual(tick().actions, [])
+  d.store.putDoc('supervisor', {})
+  assert.deepEqual(tick().actions, [{ kind: 'status', status: 'needs_input' }])
 })

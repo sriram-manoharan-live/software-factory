@@ -42,6 +42,7 @@ Tickets run on **Claude Code** by default, then **Cursor** and **Codex** in a cy
   The ticket keeps that provider through all its stages: crossing the limit mid-ticket changes
   which provider the *next* ticket gets. The cycle goes `claude → cursor → codex → claude`,
   skipping unusable ones, and does not jump back just because an earlier provider reset.
+- Mid-ticket limits are read from Claude's transcript and Codex's session log (with the reset time Codex reports).
 - If a running ticket **hits** a rate limit, it waits for the reset and then carries on with the
   same agent. New tickets start on the next usable provider; everything pauses only when no
   provider can take them.
