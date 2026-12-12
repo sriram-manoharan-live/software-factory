@@ -658,3 +658,19 @@ test('conductor: a Codex prompt Orca still holds as an unsent draft gets Enter, 
   assert.equal(term.sent.length, before + 1)
   assert.equal(d.orca.draft('gone'), '')
 })
+
+test('startTicket: restarting the agent keeps a stage it already reported, so the conductor moves on', () => {
+  const d = seeded()
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'commit_push', stages: { commit_push: { status: 'running' } } }))
+  reportStage(d, 'SRI-1', 'commit_push', 'done', 'pushed')
+  // e.g. handed to another agent, or Orca restarted and the pane was gone
+  const gone = () => (d.world.terminals[d.store.getTicket('SRI-1')!.agentTerminal!].alive = false)
+  gone()
+  assert.equal(startTicket(d, 'SRI-1', { force: true }).stageDoneThisTurn, true)
+  // a stage still running is not marked reported
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'advisor', stages: { ...t.stages, advisor: { status: 'running' } } }))
+  gone()
+  assert.equal(startTicket(d, 'SRI-1', { force: true }).stageDoneThisTurn, false)
+})

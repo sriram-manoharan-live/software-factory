@@ -279,7 +279,10 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
     status: 'running',
     agentState: null,
     contextTokens: null,
-    stageDoneThisTurn: false,
+    // Restarting the agent (pane gone, hand-off, Orca restart) does not undo a stage it already
+    // reported, or the conductor would wait forever for a report. The current stage reads 'done'
+    // only after this run of it was reported (starting a stage sets it to 'running').
+    stageDoneThisTurn: Boolean(t?.stage && t.stages[t.stage]?.status === 'done'),
     prUrl: t?.prUrl ?? null,
     history: t?.history ?? [],
     question: null,
