@@ -88,7 +88,10 @@ export function advance(d: Deps, view: ProjectView): string[] {
       // the report is best effort; the run is finished either way
     }
     // Every ticket passed its own QA; now test the whole project end to end.
-    if (d.cfg.pipeline.finalQa) {
+    const rounds = (must(d, id).run?.log ?? []).filter((e) => e.message === 'final QA started').length
+    if (d.cfg.pipeline.finalQa && rounds >= d.cfg.pipeline.finalQaMaxRounds) {
+      update(d, id, (r) => r, { kind: 'qa', message: `final QA stopped after ${rounds} rounds; review the open bugs` })
+    } else if (d.cfg.pipeline.finalQa) {
       try {
         launchProjectQa(d, id)
       } catch (e) {

@@ -1,6 +1,6 @@
 ---
 name: sf-project-qa
-description: Software Factory final QA of a whole project. Use when invoked as `/sf-project-qa <projectId>` (the factory opens it when every ticket of a project run is done, or from "Run final QA" in the Action Center or the Orca plugin), or when asked to manually test a finished project end to end. Tests every scenario for real with dummy data, records screenshots and video, and posts the results to the project's Linear summary ticket with `sf project qa-report`.
+description: Software Factory final QA of a whole project. Use when invoked as `/sf-project-qa <projectId>` (the factory opens it when every ticket of a project run is done, or from "Test entire project" in the Action Center or the Orca plugin), or when asked to manually test a finished project end to end. Tests every scenario for real with dummy data, records screenshots and video, and posts the results to the project's Linear summary ticket with `sf project qa-report`.
 ---
 
 # Final QA of a finished project
@@ -37,9 +37,14 @@ would**, across tickets, against the project's real goals.
 
 ## 3. Safety: never act on real third parties
 
-- Never submit forms, create accounts, trigger verification emails, send messages, pay or post
-  on any real third-party site. Live sites get dry runs only: stop at the last step before
+- Default: never submit forms, create accounts, trigger verification emails, send messages, pay or
+  post on any real third-party site. Live sites get dry runs only: stop at the last step before
   anything irreversible and record what would happen.
+- Exception: only if the project's `CLAUDE.md` or `.sf/scope.md` explicitly authorizes live QA
+  (say which sites and actions), do those for real with dummy data only: a throwaway inbox for
+  sign-ups and verification codes, dummy accounts, dummy answers. Stay inside what it authorizes.
+- Software that asks the user questions (needs-input flows): answer them yourself with dummy
+  answers drawn from the dummy profile, and record each question and answer.
 - CAPTCHAs, bot checks and login walls: stop that scenario, record it as `blocked`, move on.
 - If a scenario cannot be tested safely, mark it `skipped` and say why.
 
@@ -84,4 +89,13 @@ Action Center and the plugin (exit code 2 when anything failed). Do not commit `
 ## 6. Failures
 
 For each failed scenario, file a follow-up ticket in the project (`orca linear create`, with the
-steps, expected, actual and evidence links), then end. Do not fix code in this pass.
+steps, expected, actual and evidence links). Do not fix code in this pass. Then close the loop:
+
+```
+sf project add <projectId> <new ticket IDs...>
+sf project start <projectId>
+```
+
+The factory runs the new tickets through the pipeline and, when they are done, opens this QA
+again. It repeats until every scenario passes or `pipeline.finalQaMaxRounds` rounds are used.
+If nothing failed, do not start anything; end.

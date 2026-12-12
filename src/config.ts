@@ -70,6 +70,8 @@ export interface FactoryConfig {
     autonomous: boolean
     /** When every ticket of a project run is done, open an agent that manually tests the whole project (skill sf-project-qa). */
     finalQa: boolean
+    /** Most final-QA rounds per project run set (QA fails -> bug tickets -> fix -> QA again). */
+    finalQaMaxRounds: number
   }
   supervisor: {
     /** Most agents running at once across all projects (Action Center can override it live). */
@@ -165,7 +167,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true, finalQa: true },
+    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true, finalQa: true, finalQaMaxRounds: 5 },
     supervisor: {
       maxAgents: 3,
       tickMs: 30_000,

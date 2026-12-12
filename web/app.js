@@ -229,7 +229,7 @@ function qaControls(p) {
     loadProjects()
   }
   const results = qa?.ticket ? linearLink({ id: p.id }) : null
-  return [badge, results ? el('span', { class: 'muted' }, 'results on the ', results) : null, el('button', { class: `btn${run.state === 'done' && qa?.state !== 'running' ? ' primary' : ''}`, disabled: qa?.state === 'running', on: { click: start } }, qa ? '🧪 Run final QA again' : '🧪 Run final QA')].filter(Boolean)
+  return [badge, results ? el('span', { class: 'muted' }, 'results on the ', results) : null, el('button', { class: `btn${run.state === 'done' && qa?.state !== 'running' ? ' primary' : ''}`, disabled: qa?.state === 'running', on: { click: start } }, qa ? '🧪 Test entire project again' : '🧪 Test entire project')].filter(Boolean)
 }
 
 function runControls(p) {

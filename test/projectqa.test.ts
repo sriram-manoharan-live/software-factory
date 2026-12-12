@@ -132,6 +132,20 @@ test('final QA: starts when a run finishes (when enabled); a launch failure is l
   assert.equal(off.store.getProject('p1')!.run!.qa, undefined)
 })
 
+test('final QA: stops after finalQaMaxRounds rounds', () => {
+  const d = seeded()
+  d.cfg.pipeline.finalQaMaxRounds = 1
+  d.world.addIssue('SRI-1', 'Only', { project: { id: 'p1' } })
+  markPlanned(d, 'p1')
+  startProject(d, 'p1')
+  d.world.issues['SRI-1'].state = { name: 'Done', type: 'completed' }
+  advance(d, projectView(d, 'p1'))
+  assert.equal(d.store.getProject('p1')!.run!.qa!.state, 'running')
+  startProject(d, 'p1')
+  advance(d, projectView(d, 'p1'))
+  assert.match(d.store.getProject('p1')!.run!.log.at(-1)!.message, /^final QA stopped after 1 rounds/)
+})
+
 test('final QA: cli and Action Center route', async () => {
   const d = seeded()
   const out: string[] = []

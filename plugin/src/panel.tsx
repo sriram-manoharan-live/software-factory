@@ -299,7 +299,7 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
               {/* Final QA starts by itself when a run finishes; this runs it (again) by hand. */}
               {p.state === 'done' || p.qa ? (
                 <Button size="sm" icon="play" variant="outline" disabled={p.qa?.state === 'running'} onPress={() => projectAction(p, 'qa')}>
-                  {p.qa ? 'Run final QA again' : 'Run final QA'}
+                  {p.qa ? 'Test entire project again' : 'Test entire project'}
                 </Button>
               ) : null}
             </Row>
