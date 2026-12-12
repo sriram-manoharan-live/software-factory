@@ -451,3 +451,36 @@ test('keep-awake: held only while agents are active, released after', async () =
   supervise(d, { log: (l) => logs.push(l), sleep: () => {}, maxTicks: 1, now: () => 3, readRateLimit: () => null, readApiError: () => null, providers: () => state(), pidAlive: () => true })
   assert.ok(!logs.slice(n).some((l) => l.includes('awake')))
 })
+
+test('supervisor: a ticket limited for long moves to an agent with room; a short wait keeps its agent', () => {
+  const d = seeded()
+  d.cfg.supervisor.rateLimitCooldownMs = 4 * 60 * 60_000 // no reset time in the text: wait this long
+  const rec = startTicket(d, 'SRI-1')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', stages: { implement: { status: 'running' } }, conductorBeat: 1000, launch: { provider: 'claude', model: 'm', resume: false, seq: 1 } }))
+  d.world.terminals[rec.conductorTerminal!].screen = 'running'
+  const hit = { at: 1000, text: 'You have hit your limit' }
+  const tick = (now: number, s = state()) => superviseTick(d, { now: () => now, readRateLimit: () => hit, readCodexLimit: () => null, readApiError: () => null, providers: () => s, pidAlive: () => true })
+  // another active ticket with no launch record counts as Claude's
+  d.world.addIssue('SRI-2', 'Other', { project: { id: 'p1' } })
+  startTicket(d, 'SRI-2')
+  d.store.updateTicket('SRI-2', (x) => ({ ...x, launch: undefined }))
+  // Codex already full: stays and waits
+  d.cfg.providers.maxPerProvider = 0
+  let r = tick(2000)
+  assert.ok(r.events.some((e) => e.kind === 'rate-limited'))
+  assert.ok(!r.events.some((e) => e.kind === 'switched-provider'))
+  // room on Codex: carries on there mid-stage
+  d.cfg.providers.maxPerProvider = 4
+  r = tick(2100)
+  const sw = r.events.find((e) => e.kind === 'switched-provider')!
+  assert.match(sw.message, /^SRI-1: Claude Code is limited for 240 min; continuing on Codex$/)
+  const t = d.store.getTicket('SRI-1')!
+  assert.equal(t.launch!.provider, 'codex')
+  assert.match(t.history!.at(-1)!.note!, /^claude usage limit until .* → codex$/)
+  // a short wait keeps the agent
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, rateLimitedUntil: null, launch: { ...x.launch!, provider: 'claude' } }))
+  d.cfg.supervisor.rateLimitCooldownMs = 10 * 60_000
+  r = tick(2200)
+  assert.ok(!r.events.some((e) => e.kind === 'switched-provider'))
+  assert.equal(d.store.getTicket('SRI-1')!.launch!.provider, 'claude')
+})

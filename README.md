@@ -43,11 +43,12 @@ Tickets run on **Claude Code** by default, then **Cursor** and **Codex** in a cy
   which provider the *next* ticket gets. The cycle goes `claude → cursor → codex → claude`,
   skipping unusable ones, and does not jump back just because an earlier provider reset.
 - Mid-ticket limits are read from Claude's transcript and Codex's session log (with the reset time Codex reports).
-- If a running ticket **hits** a rate limit, it waits for the reset and then carries on with the
-  same agent. New tickets start on the next usable provider; everything pauses only when no
-  provider can take them.
-- A ticket is handed to another provider mid-pipeline only when its own is signed out or
-  uninstalled: a fresh session starts with a hand-off prompt (the ticket's plan, the branch's
+- If a running ticket **hits** a rate limit that resets within `providers.switchOnLimitMs`
+  (30 min), it waits and then carries on with the same agent. A longer wait moves it mid-stage to
+  the next usable provider that has room (`maxPerProvider`); with none, it waits. New tickets start
+  on the next usable provider; everything pauses only when no provider can take them.
+- A ticket is handed to another provider mid-pipeline when its own is signed out, uninstalled or
+  limited for longer than `switchOnLimitMs`: a fresh session starts with a hand-off prompt (the ticket's plan, the branch's
   commits, `sf history`). Non-Claude agents read `skills/sf-stage/SKILL.md` directly and do the
   `/simplify`, `/security-review` and `/code-review` work themselves.
 - **Where you see the agent:** the left-pane name (`· codex` when it isn't Claude), each Action

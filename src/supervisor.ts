@@ -324,6 +324,17 @@ function repair(
         d.store.updateTicket(id, (r) => ({ ...r, rateLimitedUntil: until }))
         ev({ kind: 'rate-limited', ...base, message: `${id}: ${hit.text}` })
       }
+      // A long wait: carry on with another agent that has room (the hand-off note keeps the context).
+      if (until - now > d.cfg.providers.switchOnLimitMs) {
+        const state = live()
+        const load = (p: ProviderId) => activeTickets(d).filter((x) => (x.launch?.provider ?? 'claude') === p).length
+        const alt = d.cfg.providers.order.find((p) => p !== provider && unavailableReason(d.cfg, p, state, now) === null && load(p) < d.cfg.providers.maxPerProvider)
+        if (alt) {
+          handoff(d, id, alt, { reason: `${provider} usage limit until ${new Date(until).toISOString()}`, state, retries: 0 })
+          ev({ kind: 'switched-provider', ...base, message: `${id}: ${PROVIDER_LABEL[provider]} is limited for ${Math.round((until - now) / 60_000)} min; continuing on ${PROVIDER_LABEL[alt]}` })
+          return cooldownUntil
+        }
+      }
       return fallbackAvailable(d.cfg, live(), provider, now) ? cooldownUntil : Math.max(cooldownUntil ?? 0, until)
     }
     if (t.stage) {

@@ -105,6 +105,11 @@ export interface FactoryConfig {
     /** Tickets one agent runs at once; further ready tickets start on the next usable one. */
     maxPerProvider: number
     /**
+     * A ticket whose agent hits a usage limit that resets further off than this moves, mid-stage,
+     * to another usable agent (with a hand-off note) instead of waiting. Shorter waits keep the agent.
+     */
+    switchOnLimitMs: number
+    /**
      * command 'auto' = the Codex CLI Orca manages. model '' = the provider's default.
      * approvals 'ask' = Codex asks before commands (each one waits in the decision panel);
      * 'bypass' = no prompts and no sandbox (fully automatic; nothing vets its commands).
@@ -179,6 +184,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       strategy: 'cycle',
       switchAtPct: 95,
       maxPerProvider: 4,
+      switchOnLimitMs: 30 * 60_000,
       codex: { command: 'auto', model: '', approvals: 'ask' },
       cursor: { command: 'cursor-agent', model: '' }
     },
