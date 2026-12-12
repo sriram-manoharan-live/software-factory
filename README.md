@@ -344,6 +344,40 @@ Claude Code.
 | `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` | Review gates |
 | `sf combo`, `sf combo-report` | Combined testing of several features |
 
+### Everyday commands (copy and paste)
+
+```bash
+# Projects
+sf projects                                  # list factory projects
+sf project create "<name>" --description "<max 255 chars>"   # Linear project (needs the API key above)
+sf project start|pause|resume <id>           # run a project stage by stage; pause / continue it
+sf project run <id>                          # run state and log (stage, pauses, QA)
+sf project replan <id> --goal "<text>"       # pause and revise the remaining plan
+sf graph <id>                                # dependency tree by stage
+sf ready <id> [--start]                      # tickets whose dependencies are done
+sf project add <id> <ID...>                  # add existing tickets to a project's tree
+
+# Agents: which agent runs tickets, in what order, and how many each
+sf agents                                    # show the current setting
+sf agents --order claude                     # Claude only
+sf agents --order claude,codex               # Claude first, Codex when Claude is limited or full
+sf agents --order cursor,codex,claude --per-agent 4 --switch-at 95   # order, tickets per agent, usage % to switch
+sf agents --strategy cycle|spread            # cycle through agents, or spread tickets across them
+sf agents pin <ID> claude|codex|cursor|auto  # choose the agent for one ticket
+sf handoff <ID> codex                        # move a running ticket to another agent
+
+# Supervisor
+sf supervisor status                         # agents in use, usage, recent events
+sf supervisor set --max-agents 8 --auto-start on
+
+# Final QA of a finished project (also the "Test entire project" button in the Action Center and plugin)
+sf project qa <id>                           # open the QA agent: tests everything with dummy data, files bug tickets, loops
+sf config                                    # effective config (pipeline.finalQa, pipeline.finalQaMaxRounds, ...)
+
+# One ticket
+sf status [<ID>]    sf history <ID>    sf act <ID> "<prompt>"    sf answer <ID> <option|text>
+```
+
 ## Models, context and compaction
 
 `~/.software-factory/config.json` (merged over defaults in `src/config.ts`):
