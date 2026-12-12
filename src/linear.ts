@@ -120,8 +120,11 @@ export class Linear {
     try {
       value = read()
     } catch (e) {
-      if (hit) return hit.value as T
-      throw e
+      if (!hit) throw e
+      // Linear is failing (often its hourly rate limit): keep the last value for another window
+      // instead of retrying every entry on every tick, which only prolongs the limit.
+      hit.at = this.now()
+      return hit.value as T
     }
     this.cache.set(key, { at: this.now(), value })
     this.save()
@@ -260,12 +263,20 @@ export class Linear {
     return out
   }
 
+  /** A finished issue (and its relations) hardly changes: re-read it rarely. */
+  static readonly FINISHED_TTL_MS = 6 * 60 * 60_000
+
+  private finished(identifier: string): boolean {
+    const t = (this.cache.get(`issue:${identifier}`)?.value as LinearIssue | undefined)?.stateType
+    return t === 'completed' || t === 'canceled'
+  }
+
   getIssue(identifier: string): LinearIssue {
-    return this.cached(`issue:${identifier}`, Linear.ISSUE_TTL_MS, () => toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier], undefined, Linear.READ_TIMEOUT_MS).issue))
+    return this.cached(`issue:${identifier}`, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.ISSUE_TTL_MS, () => toIssue(this.orca<{ issue: RawIssue }>(['issue', identifier], undefined, Linear.READ_TIMEOUT_MS).issue))
   }
 
   relations(identifier: string): Relation[] {
-    return this.cached(`rel:${identifier}`, Linear.RELATIONS_TTL_MS, () => {
+    return this.cached(`rel:${identifier}`, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.RELATIONS_TTL_MS, () => {
       const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'], undefined, Linear.READ_TIMEOUT_MS)
       return r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
     })

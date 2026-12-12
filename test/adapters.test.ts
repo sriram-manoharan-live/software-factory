@@ -131,7 +131,28 @@ test('linear: CLI-backed issue operations', () => {
   assert.deepEqual(timed.blockedBy('SRI-1'), ['SRI-9'], 'stale relations served')
   assert.throws(() => timed.getIssue('SRI-2'), /failed/)
   assert.ok(w.calls.some((c) => c.args.includes('SRI-1') && c.opts?.timeoutMs === Linear.READ_TIMEOUT_MS), 'reads time out')
+  // a failed refresh is not retried until the next window (retrying only prolongs a rate limit)
+  const failedCalls = issueCalls()
+  timed.getIssue('SRI-1')
+  assert.equal(issueCalls(), failedCalls, 'backed off')
   w.fail = null
+  // finished issues (done or canceled) and their relations are re-read only every few hours
+  for (const type of ['completed', 'canceled']) {
+    let t = 0
+    const slow = new Linear(d.cfg, d.run, undefined, () => t)
+    w.issues['SRI-1'].state = { name: type, type }
+    slow.getIssue('SRI-1')
+    slow.blockedBy('SRI-1')
+    const n0 = issueCalls()
+    const r0 = w.calls.length
+    t = Linear.ISSUE_TTL_MS + 1
+    slow.getIssue('SRI-1')
+    slow.blockedBy('SRI-1')
+    assert.equal(w.calls.length, r0, `${type}: still cached`)
+    t = Linear.FINISHED_TTL_MS + 1
+    slow.getIssue('SRI-1')
+    assert.equal(issueCalls(), n0 + 1, `${type}: re-read after the long window`)
+  }
   // saved to disk so a new process starts warm; a damaged or unwritable file is ignored
   const dir = tmp()
   const file = join(dir, 'linear-cache.json')
