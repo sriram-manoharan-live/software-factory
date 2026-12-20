@@ -15,7 +15,7 @@ import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
 import { projectReport } from './report.ts'
 import { afterRun, launchPreprod, preprodDone, setLean } from './preprod.ts'
-import { healingPlanned, logFiles, planHealing, purgeLogs, workOnHealing } from './heal.ts'
+import { healingPlanned, logFiles, planHealing, purgeLogs, recordInteraction, workOnHealing } from './heal.ts'
 import { launchProjectQa, parseQaReport, postProjectQa } from './projectqa.ts'
 import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
 import { postScope, startPlanning, startScoping } from './scope.ts'
@@ -484,7 +484,19 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         print(h.state === 'clean' ? 'nothing to fix' : `healing planned: ${h.tickets!.join(', ')}`)
         if (d.store.getProject(pid)?.lean) afterRun(d, pid) // lean: fix tickets run, then final QA
       } else if (sub === 'purge') print(`purged ${purgeLogs(d, pid)} log file(s)`)
-      else throw new Error('usage: sf heal plan|fix|logs|done|purge <projectId>')
+      else if (sub === 'record') {
+        // QA and test runs report what broke while using the product: `sf heal record <id> --kind ui-step --message ...`
+        if (typeof flags.message !== 'string') throw new Error('usage: sf heal record <projectId> --message <text> [--kind ui-step] [--source qa] [--route /x] [--action ...]')
+        const source = flags.source === 'client' || flags.source === 'server' || flags.source === 'test' ? flags.source : 'qa'
+        const file = recordInteraction(d, pid, {
+          source,
+          kind: typeof flags.kind === 'string' ? flags.kind : 'ui-step',
+          message: flags.message,
+          ...(typeof flags.route === 'string' ? { route: flags.route } : {}),
+          ...(typeof flags.action === 'string' ? { action: flags.action } : {})
+        })
+        print(file ? `recorded in ${file}` : 'project has no local repo; nothing recorded')
+      } else throw new Error('usage: sf heal plan|fix|logs|done|purge|record <projectId>')
       return 0
     }
     case 'qa-report': {

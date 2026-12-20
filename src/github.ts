@@ -48,7 +48,7 @@ export function scaffoldFiles(projectName: string, description: string, linearUr
       ''
     ].join('\n'),
     '.claude/settings.json': JSON.stringify({ permissions: { allow: AGENT_ALLOW } }, null, 2) + '\n',
-    '.gitignore': 'node_modules/\n.DS_Store\ncoverage/\n.env\n'
+    '.gitignore': 'node_modules/\n.DS_Store\ncoverage/\n.env\n.sf/logs/\n'
   }
 }
 

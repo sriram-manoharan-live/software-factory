@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runCli } from '../src/cli.ts'
 import { bootstrapProject, markPlanned } from '../src/factory.ts'
-import { appendLog, healingPlanned, logFile, logFiles, planHealing, purgeLogs, workOnHealing } from '../src/heal.ts'
+import { appendLog, healingPlanned, interactionLog, logFile, logFiles, planHealing, purgeLogs, recordInteraction, redact, workOnHealing } from '../src/heal.ts'
 import { api, ViewCache } from '../src/server.ts'
 import { makeDeps } from './fake.ts'
 
@@ -82,4 +82,53 @@ test('self-healing: cli and Action Center routes', async () => {
   healingPlanned(d2, 'p1', ['SRI-9'])
   const fixed = api(d2, cache, 'POST', '/api/projects/p1/heal-fix', {})
   assert.equal(fixed.status, 200)
+})
+
+test('interaction log: events are redacted JSON lines in the repo, read and purged with the factory logs', () => {
+  const d = seeded()
+  const file = recordInteraction(d, 'p1', { source: 'client', kind: 'js-error', route: '/projects?q=jane@example.com', action: 'click Save for jane@example.com', message: 'TypeError at save for jane@example.com, phone +1 555 0142 7319' })!
+  assert.equal(file, interactionLog(d, 'p1'))
+  assert.match(file, /\.sf\/logs\/interactions\.jsonl$/)
+  const e = JSON.parse(readFileSync(file, 'utf8').trim())
+  assert.equal(e.route, '/projects')
+  assert.equal(e.action, 'click Save for [email]')
+  assert.equal(e.message, 'TypeError at save for [email], phone +[number]')
+  assert.match(e.at, /^\d{4}-/)
+  recordInteraction(d, 'p1', { source: 'qa', kind: 'ui-step', message: 'no route or action' })
+  assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 2)
+  assert.deepEqual(logFiles(d, 'p1'), [file])
+  appendLog(d, 'p1', 'x', 'y')
+  assert.equal(logFiles(d, 'p1').length, 2)
+  assert.equal(purgeLogs(d, 'p1'), 2)
+  assert.equal(existsSync(file), false)
+  assert.equal(redact('x'.repeat(3000)).length, 2000)
+})
+
+test('interaction log: a project without a repo records nothing, and a write failure never throws', () => {
+  const d = seeded()
+  d.store.updateProject('p1', (p) => ({ ...p, localPath: undefined }))
+  assert.equal(recordInteraction(d, 'p1', { source: 'qa', kind: 'k', message: 'm' }), null)
+  assert.equal(interactionLog(d, 'p1'), null)
+  assert.equal(purgeLogs(d, 'p1'), 0)
+  d.store.updateProject('p1', (p) => ({ ...p, localPath: '/dev/null/nope' }))
+  assert.equal(recordInteraction(d, 'p1', { source: 'qa', kind: 'k', message: 'm' }), '/dev/null/nope/.sf/logs/interactions.jsonl')
+})
+
+test('interaction log: sf heal record', async () => {
+  const d = seeded()
+  const out: string[] = []
+  const run = (...a: string[]) => runCli(a, d, { out: (s) => out.push(s), err: (s) => out.push(s), env: {} }, { listen: () => {}, spawn: () => 0 })
+  await assert.rejects(run('heal', 'record', 'p1'), /usage: sf heal record/)
+  assert.equal(await run('heal', 'record', 'p1', '--message', 'Save button did nothing', '--route', '/projects', '--action', 'click Save'), 0)
+  assert.match(out.at(-1)!, /^recorded in .*interactions\.jsonl$/)
+  const e = JSON.parse(readFileSync(interactionLog(d, 'p1')!, 'utf8').trim())
+  assert.deepEqual([e.source, e.kind, e.route, e.action], ['qa', 'ui-step', '/projects', 'click Save'])
+  assert.equal(await run('heal', 'record', 'p1', '--message', 'm', '--source', 'test', '--kind', 'console-error'), 0)
+  assert.equal(await run('heal', 'record', 'p1', '--message', 'm', '--source', 'client'), 0)
+  assert.equal(await run('heal', 'record', 'p1', '--message', 'm', '--source', 'server'), 0)
+  const kinds = readFileSync(interactionLog(d, 'p1')!, 'utf8').trim().split('\n').map((l) => JSON.parse(l).source)
+  assert.deepEqual(kinds, ['qa', 'test', 'client', 'server'])
+  d.store.updateProject('p1', (p) => ({ ...p, localPath: undefined }))
+  await run('heal', 'record', 'p1', '--message', 'm')
+  assert.equal(out.at(-1), 'project has no local repo; nothing recorded')
 })
