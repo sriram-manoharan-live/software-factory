@@ -232,17 +232,49 @@ function qaControls(p) {
   return [badge, results ? el('span', { class: 'muted' }, 'results on the ', results) : null, el('button', { class: `btn${run.state === 'done' && qa?.state !== 'running' ? ' primary' : ''}`, disabled: qa?.state === 'running', on: { click: start } }, qa ? '🧪 Test entire project again' : '🧪 Test entire project')].filter(Boolean)
 }
 
+function preprodControls(p) {
+  if (p.phase !== 'planned') return []
+  const pp = p.preprod
+  const badge = el('span', { class: 'dot runstate', style: `--c:${pp?.state === 'running' ? 'var(--s-running)' : pp ? 'var(--s-done)' : 'var(--s-blocked)'}`, title: pp?.summary ?? 'Architecture, security, code and adversarial review, then simplify, over the whole repo' }, pp ? `pre-prod ${pp.state}` : p.lean ? 'pre-prod: at end of run' : 'pre-prod: per ticket')
+  const go = async () => {
+    if (!window.confirm('Run the Prod ready phase now? Other tickets pause (running stages finish) until it is done.')) return
+    try { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/prod-ready`, {}); toast('Prod ready phase opened in Orca; tickets paused until it is done') } catch (e) { toast(e.message) }
+    refresh()
+    loadProjects()
+  }
+  return [badge, el('button', { class: 'btn', disabled: pp?.state === 'running', on: { click: go } }, '🚀 Prod ready')]
+}
+
+function healControls(p) {
+  const h = p.heal
+  if (p.phase !== 'planned') return []
+  const label = !h ? 'healing not planned' : h.state === 'planning' ? 'planning healing' : h.state === 'clean' ? 'healing: nothing to fix' : h.state === 'fixing' ? `fixing ${h.tickets?.length ?? 0} ticket(s)` : `healing planned · ${h.tickets?.length ?? 0} ticket(s)`
+  const badge = el('span', { class: 'dot runstate', style: `--c:${h?.state === 'planned' ? 'var(--s-blocked)' : h?.state === 'fixing' ? 'var(--s-running)' : 'var(--s-done)'}`, title: h?.summary ?? 'Self-healing: analyse this project\'s logs, create fix tickets as a final stage' }, label)
+  const go = async (verb, msg) => {
+    try { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/${verb}`, {}); toast(msg) } catch (e) { toast(e.message) }
+    refresh()
+    loadProjects()
+  }
+  return [
+    badge,
+    el('button', { class: 'btn', disabled: h?.state === 'planning', on: { click: () => go('heal-plan', 'Healing planner opened in Orca') } }, '🩹 Plan healing'),
+    h?.tickets?.length && h.state !== 'fixing' ? el('button', { class: 'btn primary', on: { click: () => go('heal-fix', 'Working on healing fixes; logs purged') } }, '🔧 Work on healing fixes') : null
+  ].filter(Boolean)
+}
+
 function runControls(p) {
   const run = p.run ?? { state: 'idle', runs: 0 }
   const badge = el('span', { class: 'dot runstate', style: `--c:${RUN_COLOR[run.state]}` }, `${run.state}${run.runs ? ` · run ${run.runs}` : ''}${run.state === 'running' && run.level != null ? ` · stage ${run.level + 1}` : ''}`)
   const b = (label, verb, primary) => el('button', { class: `btn${primary ? ' primary' : ''}`, on: { click: () => projectAction(p.id, verb) } }, label)
   // A finished project: Replan is the main action; Redo runs it again without resetting tickets.
-  if (run.state === 'done') return [badge, b('↻ Replan', 'replan', true), b('▶ Redo project', 'start'), ...qaControls(p)]
+  if (run.state === 'done') return [badge, b('↻ Replan', 'replan', true), b('▶ Redo project', 'start'), ...preprodControls(p), ...qaControls(p), ...healControls(p)]
   return [
     badge,
     run.state === 'running' ? b('⏸ Pause', 'pause') : run.state === 'paused' ? b('▶ Resume', 'resume', true) : b('▶ Start project', 'start', true),
     b('↻ Replan', 'replan'),
-    ...qaControls(p)
+    ...preprodControls(p),
+    ...qaControls(p),
+    ...healControls(p)
   ]
 }
 

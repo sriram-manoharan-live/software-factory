@@ -37,7 +37,9 @@ export function firstStage(): StageId {
 
 /** The stage after `id`, or null when the pipeline is finished. */
 export function nextStage(id: StageId, cfg: Pick<FactoryConfig, 'pipeline'>): StageId | null {
-  const i = STAGE_IDS.indexOf(id)
+  const skip = cfg.pipeline.skipStages ?? []
+  let i = STAGE_IDS.indexOf(id)
+  while (skip.includes(STAGE_IDS[i + 1])) i++
   const next = STAGE_IDS[i + 1] ?? null
   if (next === 'merge' && !cfg.pipeline.autoMerge) return null
   return next

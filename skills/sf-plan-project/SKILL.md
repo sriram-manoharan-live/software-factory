@@ -97,3 +97,8 @@ The project run is paused while you work; running tickets finish their current s
 5. Continue the run: `sf project resume <projectId>` if it is paused, otherwise
    `sf project start <projectId>` (a finished or idle project starts a new run). The supervisor
    picks up from the current stage.
+
+## Architecture review is documented
+The advisor consultation above is the architecture review. It runs only here, on the initial plan
+and on every replan, never per ticket. Write its verdict and decisions to
+`docs/architecture-review.md` in the repo (append a dated section on a replan) and commit it.

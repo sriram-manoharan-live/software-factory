@@ -13,7 +13,7 @@ declare module 'orca' {
     /** Answer what a waiting agent asked (option key or text). */
     'sf.answer': { input: { id: string; answer: string }; output: { ok: boolean; message: string } }
     /** Start, pause, resume or replan a project run, or (qa) open its final QA agent. */
-    'sf.project': { input: { id: string; action: 'start' | 'pause' | 'resume' | 'replan' | 'qa'; goal?: string }; output: { ok: boolean; message: string } }
+    'sf.project': { input: { id: string; action: 'start' | 'pause' | 'resume' | 'replan' | 'qa' | 'heal-plan' | 'heal-fix'; goal?: string }; output: { ok: boolean; message: string } }
     /** Open a project's page (tree and documentation) in an Orca browser tab. */
     'sf.openProject': { input: { id: string }; output: { ok: boolean; message: string } }
     /** Move a ticket to another agent, mid-stage if need be. */

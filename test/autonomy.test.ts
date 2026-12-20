@@ -79,6 +79,7 @@ test('waiting tickets are answered unless the project is in interact mode', asyn
 
 test('a stage that keeps failing goes to an agent that has not tried it, then stops', () => {
   const { d, rec } = seeded()
+  d.cfg.supervisor.retryUntilFixed = false
   const state: ProviderState = { installed: { claude: true, codex: true }, usage: { claude: { pct: 1, resetsAt: null }, codex: { pct: 1, resetsAt: null }, cursor: { pct: null, resetsAt: null } }, limitedUntil: {} }
   const fail = () => d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'implement', status: 'failed', stages: { implement: { status: 'failed' } }, retries: { implement: d.cfg.supervisor.maxRetries }, conductorBeat: 1000 }))
   d.world.terminals[rec.conductorTerminal!].screen = 'running'

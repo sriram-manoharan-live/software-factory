@@ -14,6 +14,8 @@ import { sleepMs } from './exec.ts'
 import { conduct } from './conductor.ts'
 import { pauseProject, replanProject, resumeProject, runOf, startProject } from './projectrun.ts'
 import { projectReport } from './report.ts'
+import { afterRun, launchPreprod, preprodDone, setLean } from './preprod.ts'
+import { healingPlanned, logFiles, planHealing, purgeLogs, workOnHealing } from './heal.ts'
 import { launchProjectQa, parseQaReport, postProjectQa } from './projectqa.ts'
 import { ensureSummaryTicket, postToSummary, recordRun } from './summary.ts'
 import { postScope, startPlanning, startScoping } from './scope.ts'
@@ -90,6 +92,14 @@ Tickets
   sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
   sf conduct <ID>                   Drive the ticket through the pipeline (runs in its Orca pane)
   sf agent <ID>                     Run the ticket's agent, relaunching on model/context switches
+  sf preprod start <id>             Pre-prod ready phase now: pauses the run, reviews + simplify on the whole repo (skill sf-preprod)
+  sf preprod done <id> [--note <t>] Called by the pre-prod agent when finished
+  sf preprod lean <id> on|off       Lean tickets (no per-ticket reviews); reviews run once in pre-prod at the end of the run
+  sf heal plan <id>                 Self-healing: analyse the project's logs, create fix tickets as a final stage (skill sf-heal)
+  sf heal fix <id>                  Work on the healing tickets (runs them), then purge the analysed logs
+  sf heal logs <id>                 Print the project's log files
+  sf heal done <id> [ID...] [--note <text>]   Called by the planner: the fix tickets it created (none = nothing to fix)
+  sf heal purge <id>                Delete the project's logs
   sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
   sf close <ID>                     Remove a done ticket's workspace
   sf status [<ID>]                  Ticket status
@@ -451,6 +461,32 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       return 0
     }
 
+    case 'preprod': {
+      const id = need(rest[0], 'projectId')
+      if (sub === 'start') print(`pre-prod ready agent opened in Orca terminal ${launchPreprod(d, id, true)}`)
+      else if (sub === 'done') {
+        preprodDone(d, id, typeof flags.note === 'string' ? flags.note : undefined)
+        print('pre-prod ready phase recorded as done')
+      } else if (sub === 'lean') print(`lean pipeline ${setLean(d, id, rest[1] !== 'off').lean ? 'on' : 'off'}`)
+      else throw new Error('usage: sf preprod start|done|lean <projectId>')
+      return 0
+    }
+    case 'heal': {
+      const [id, ...ids] = rest
+      const pid = need(id, 'projectId')
+      if (sub === 'plan') print(`healing planner opened in Orca terminal ${planHealing(d, pid)}`)
+      else if (sub === 'fix') {
+        const r = workOnHealing(d, pid)
+        print(`fixing healing tickets (run ${r.project.run?.runs}); purged ${r.purged} log file(s)`)
+      } else if (sub === 'logs') print(logFiles(d, pid).join('\n') || 'no logs yet')
+      else if (sub === 'done') {
+        const h = healingPlanned(d, pid, ids, typeof flags.note === 'string' ? flags.note : undefined)
+        print(h.state === 'clean' ? 'nothing to fix' : `healing planned: ${h.tickets!.join(', ')}`)
+        if (d.store.getProject(pid)?.lean) afterRun(d, pid) // lean: fix tickets run, then final QA
+      } else if (sub === 'purge') print(`purged ${purgeLogs(d, pid)} log file(s)`)
+      else throw new Error('usage: sf heal plan|fix|logs|done|purge <projectId>')
+      return 0
+    }
     case 'qa-report': {
       const id = need(sub, 'ticket id')
       const r = readJson(need(rest[0], 'report.json')) as { passed: number; failed: number; summary: string; details: string }

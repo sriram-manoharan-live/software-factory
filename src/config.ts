@@ -20,6 +20,9 @@ export const STAGE_IDS = [
 ] as const
 export type StageId = (typeof STAGE_IDS)[number]
 
+/** Stages a lean project's tickets skip; they run once for the whole repo in the pre-prod phase. */
+export const LEAN_SKIP: readonly StageId[] = ['advisor', 'simplify', 'security_review', 'code_review', 'adversarial_review', 'pr_comments']
+
 export type ContextAction = 'none' | 'compact' | 'clear'
 
 export interface FactoryConfig {
@@ -72,6 +75,8 @@ export interface FactoryConfig {
     finalQa: boolean
     /** Most final-QA rounds per project run set (QA fails -> bug tickets -> fix -> QA again). */
     finalQaMaxRounds: number
+    /** Stages skipped for every ticket (set per project by `lean`). */
+    skipStages?: StageId[]
   }
   supervisor: {
     /** Most agents running at once across all projects (Action Center can override it live). */
@@ -81,6 +86,9 @@ export interface FactoryConfig {
     autoStart: boolean
     /** Automatic retries of a failed stage before it is left for a person. */
     maxRetries: number
+    /** Never give up on a failing stage: after every agent has tried, wait retryCooldownMs and start over. */
+    retryUntilFixed: boolean
+    retryCooldownMs: number
     /** A conductor that has not ticked for this long is restarted. */
     conductorStaleMs: number
     /** Gap between automatic starts, so agents do not all hit the API at once. */
@@ -173,6 +181,8 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       tickMs: 30_000,
       autoStart: true,
       maxRetries: 2,
+      retryUntilFixed: true,
+      retryCooldownMs: 600_000,
       conductorStaleMs: 15 * 60_000,
       minStartGapMs: 60_000,
       sessionPausePct: 95,

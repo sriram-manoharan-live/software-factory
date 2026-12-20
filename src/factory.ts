@@ -1,9 +1,10 @@
 // Factory operations: the verbs behind `sf`, the Action Center API and the Orca plugin.
+import { appendLog } from './heal.ts'
 import { join } from 'node:path'
 import { initialLaunch } from './agent.ts'
 import { startPlanning, startScoping } from './scope.ts'
 import { answerInput, withHistory } from './question.ts'
-import type { FactoryConfig, StageId } from './config.ts'
+import { LEAN_SKIP, type FactoryConfig, type StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import { bootstrapRepo, slugify } from './github.ts'
 import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
@@ -204,7 +205,7 @@ export function projectView(d: Deps, projectId: string): ProjectView {
       color: STATUS_COLOR[s],
       stage: rec?.stage ?? null,
       stageLabel: rec?.stage ? stageDef(rec.stage).label : null,
-      stages: STAGES.map((st) => ({ id: st.id, label: st.label, status: rec?.stages[st.id]?.status ?? 'pending', provider: rec?.stages[st.id]?.provider ?? null, model: rec?.stages[st.id]?.model ?? null })),
+      stages: STAGES.map((st) => ({ id: st.id, label: st.label, status: rec?.stages[st.id]?.status ?? (d.store.getProject(projectId)?.lean && (LEAN_SKIP as readonly string[]).includes(st.id) ? 'skipped' : 'pending'), provider: rec?.stages[st.id]?.provider ?? null, model: rec?.stages[st.id]?.model ?? null })),
       linearState: byId[id].stateName,
       contextPct: contextPct(rec?.contextTokens ?? null, d.cfg),
       hasTerminal: Boolean(rec?.agentTerminal),
@@ -251,7 +252,8 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
   if (!opts.force) {
     const open = d.linear.blockedBy(identifier).filter((b) => {
       const r = d.store.getTicket(b)
-      return !(r && ['done', 'closed'].includes(r.status)) && d.linear.getIssue(b).stateType !== 'completed'
+      // A blocker a replan cancelled no longer blocks (projectView treats `closed` the same way).
+      return !(r && ['done', 'closed'].includes(r.status)) && !['completed', 'canceled'].includes(d.linear.getIssue(b).stateType)
     })
     if (open.length) throw new Error(`${identifier} is blocked by ${open.join(', ')} (pass --force to start anyway)`)
   }
@@ -311,6 +313,7 @@ export function reportStage(d: Deps, identifier: string, stage: StageId, outcome
     prUrl: prUrl ?? t.prUrl ?? null
   }))
   if (prUrl) d.linear.attach(identifier, prUrl, 'Pull request')
+  if (rec.projectId) appendLog(d, rec.projectId, outcome === 'fail' ? 'stage-fail' : 'stage-done', `${identifier} ${stage}${note ? `: ${note}` : ''}`)
   syncSidebar(d, rec)
   return rec
 }
