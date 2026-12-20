@@ -23,6 +23,7 @@ export interface FakeIssue {
   blockedBy: string[]
   comments: string[]
   attachments: string[]
+  updatedAt?: string
 }
 
 export interface Call {

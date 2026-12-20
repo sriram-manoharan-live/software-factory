@@ -27,6 +27,8 @@ export interface LinearIssue {
   labels: string[]
   projectId: string | null
   branchName?: string
+  /** Linear's last-modified time (ISO), when the read included it. */
+  updatedAt?: string
 }
 
 export interface Relation {
@@ -48,6 +50,7 @@ interface RawIssue {
   labels: ({ name: string } | string)[]
   project: { id: string } | null
   branchName?: string
+  updatedAt?: string
 }
 
 export function toIssue(r: RawIssue): LinearIssue {
@@ -62,7 +65,8 @@ export function toIssue(r: RawIssue): LinearIssue {
     estimate: r.estimate ?? null,
     labels: (r.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
     projectId: r.project?.id ?? null,
-    branchName: r.branchName
+    branchName: r.branchName,
+    ...(r.updatedAt ? { updatedAt: r.updatedAt } : {})
   }
 }
 
@@ -73,10 +77,11 @@ export class Linear {
   readonly now: () => number
   /**
    * Relations change only when a plan is applied or revised, but every supervisor tick reads them
-   * for every ticket (about 1.5s per CLI call), so they are cached briefly. Local writes invalidate;
-   * another process's writes (the planner) show up when the entry expires.
+   * for every ticket (about 1.5s per CLI call, one after another), so they are cached for an hour.
+   * Local writes invalidate, and so does a newer `updatedAt` on the issue in a project listing
+   * (another process, e.g. the planner, changed it).
    */
-  static readonly RELATIONS_TTL_MS = 5 * 60_000
+  static readonly RELATIONS_TTL_MS = 60 * 60_000
   /**
    * Issues are read for every ticket on every supervisor tick; Linear allows 2500 requests an
    * hour, so they are cached for the same window. Local writes invalidate.
@@ -97,6 +102,8 @@ export class Linear {
    */
   staleOk = false
   private fileSeen = 0
+  /** Each issue's `updatedAt` from the latest project listing. */
+  private readonly stamps = new Map<string, string>()
   constructor(cfg: FactoryConfig, run: Runner, fetcher: Fetcher = fetch as unknown as Fetcher, now: () => number = Date.now, cacheFile: string | null = null) {
     this.cfg = cfg
     this.run = run
@@ -260,6 +267,11 @@ export class Linear {
       out.push(...r.issues.map(toIssue))
       cursor = r.meta.hasMore ? r.meta.nextCursor : undefined
     } while (cursor)
+    // The listing already holds every issue: serve them from the cache instead of one CLI call each.
+    for (const i of out) {
+      this.cache.set(`issue:${i.identifier}`, { at: this.now(), value: i })
+      if (i.updatedAt) this.stamps.set(i.identifier, i.updatedAt)
+    }
     return out
   }
 
@@ -276,10 +288,17 @@ export class Linear {
   }
 
   relations(identifier: string): Relation[] {
-    return this.cached(`rel:${identifier}`, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.RELATIONS_TTL_MS, () => {
+    const key = `rel:${identifier}`
+    const stamp = this.stamps.get(identifier)
+    const hit = this.cache.get(key)?.value as { stamp?: string; relations: Relation[] } | Relation[] | undefined
+    // The issue changed since its relations were read (e.g. a replan rewired it): read them again.
+    if (stamp && hit && !Array.isArray(hit) && hit.stamp && hit.stamp !== stamp) this.expire(key)
+    const v = this.cached<{ stamp?: string; relations: Relation[] } | Relation[]>(key, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.RELATIONS_TTL_MS, () => {
       const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'], undefined, Linear.READ_TIMEOUT_MS)
-      return r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier }))
+      return { stamp, relations: r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier })) }
     })
+    // Entries saved before stamps existed are plain arrays.
+    return Array.isArray(v) ? v : v.relations
   }
 
   /** Identifiers that block `identifier`. */
