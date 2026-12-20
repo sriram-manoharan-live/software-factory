@@ -12,7 +12,7 @@ import { writeProgress } from './progress.ts'
 import { apiErrorForCwd, codexLimitForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
-import { pathSelector, type Usage } from './orca.ts'
+import { pathSelector, type Orca, type Usage } from './orca.ts'
 import { ACTIVE, projectView, reportStage, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
 import { chooseProvider, fallbackAvailable, PROVIDER_LABEL, providerPrompt, providerState, unavailableReason, type ProviderId, type ProviderState } from './providers.ts'
@@ -139,8 +139,38 @@ export interface TickReport {
   events: SupervisorEvent[]
 }
 
+/** How long one tick trusts a terminal's alive/screen read (Orca calls take seconds under load). */
+export const TERMINAL_MEMO_MS = 10_000
+
+/**
+ * An Orca whose terminalAlive/screen answers are reused for a few seconds: a tick checks each
+ * ticket's panes several times (pane gone, loop ended, usage prompt, trust prompt), and each read
+ * is a CLI call. Typing into a terminal forgets what was read from it.
+ */
+export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = TERMINAL_MEMO_MS): Orca {
+  const alive = new Map<string, { at: number; v: boolean }>()
+  const screens = new Map<string, { at: number; v: string }>()
+  const memo = <T>(m: Map<string, { at: number; v: T }>, h: string, read: () => T): T => {
+    const hit = m.get(h)
+    if (hit && clock() - hit.at < ttlMs) return hit.v
+    const v = read()
+    m.set(h, { at: clock(), v })
+    return v
+  }
+  const m = Object.create(o) as Orca
+  m.terminalAlive = (h) => memo(alive, h, () => o.terminalAlive(h))
+  m.screen = (h) => memo(screens, h, () => o.screen(h))
+  m.send = (h, text, enter) => {
+    alive.delete(h)
+    screens.delete(h)
+    return o.send(h, text, enter)
+  }
+  return m
+}
+
 export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
-  const d = tuned(base)
+  const tunedDeps = tuned(base)
+  const d = { ...tunedDeps, orca: memoTerminals(tunedDeps.orca) }
   const now = (opts.now ?? Date.now)()
   const readRateLimit = opts.readRateLimit ?? rateLimitForCwd
   const prev = d.store.getDoc<SupervisorStatus>('supervisor')
