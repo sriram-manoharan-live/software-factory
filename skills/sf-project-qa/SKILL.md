@@ -88,7 +88,9 @@ Action Center and the plugin (exit code 2 when anything failed). Do not commit `
 
 ## 6. Failures
 
-For each failed scenario, file a follow-up ticket in the project (`orca linear create`, with the
+For each failed scenario, first record it in the interaction log
+(`sf heal record <projectId> --source qa --kind ui-step --route <route> --action "<step>" --message "<expected vs actual>"`),
+then file a follow-up ticket in the project (`orca linear create`, with the
 steps, expected, actual and evidence links). Do not fix code in this pass. Then close the loop:
 
 ```

@@ -37,6 +37,21 @@ schema before API, API before UI). Maximize parallelism: tickets in the same sta
 depend on each other. The first ticket is normally project scaffolding (tooling, test runner,
 CI) so later tickets have a place to land.
 
+**Interaction log (every project with a UI or API).** The scaffolding ticket also adds the
+factory's interaction log: anything that goes wrong while someone uses the product is appended as
+one redacted JSON line to `.sf/logs/interactions.jsonl` (git-ignored), with the fields
+`at, source (client|server|test|qa), kind, route, action, message, fingerprint, release`.
+Acceptance criteria for it:
+- a global client handler (`error`, `unhandledrejection`, failed `fetch`) and a server error
+  middleware write events in development and tests, and the test runner records failed steps;
+- in production the same events go to the app's own log store, with an export command that
+  writes the same JSON lines;
+- events never contain request bodies, cookies, auth headers, tokens, emails, phone numbers or
+  query strings (a test proves redaction);
+- logging never breaks the request or the page.
+
+Self-healing (`/sf-heal`) reads this file.
+
 ## 3. Consult the advisor
 
 Before applying, get an independent review of the plan from the strongest model:
