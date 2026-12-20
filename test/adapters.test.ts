@@ -429,3 +429,31 @@ test('store tolerates a lock directory removed while waiting', () => {
 })
 
 import { rmdirSync as require_rmdir } from 'node:fs'
+
+test('a project listing seeds the issue cache and its updatedAt refreshes stale relations', () => {
+  const d = makeDeps()
+  const w = d.world
+  w.addIssue('SRI-1', 'A', { project: { id: 'p1' }, updatedAt: '2026-12-20T00:00:00Z' })
+  w.addIssue('SRI-2', 'B', { project: { id: 'p1' } })
+  const lin = new Linear(d.cfg, d.run, undefined, () => 0)
+  const listed = lin.listProjectIssues('p1')
+  assert.equal(listed.find((i) => i.identifier === 'SRI-1')?.updatedAt, '2026-12-20T00:00:00Z')
+  assert.equal(listed.find((i) => i.identifier === 'SRI-2')?.updatedAt, undefined)
+  const n = w.calls.length
+  lin.getIssue('SRI-1')
+  assert.equal(w.calls.length, n, 'served from the listing')
+  assert.deepEqual(lin.blockedBy('SRI-1'), [])
+  w.issues['SRI-1'].blockedBy = ['SRI-2']
+  assert.deepEqual(lin.blockedBy('SRI-1'), [], 'cached while the issue is unchanged')
+  lin.listProjectIssues('p1')
+  assert.deepEqual(lin.blockedBy('SRI-1'), [], 'same updatedAt: still cached')
+  w.issues['SRI-1'].updatedAt = '2026-12-20T01:00:00Z'
+  lin.listProjectIssues('p1')
+  assert.deepEqual(lin.blockedBy('SRI-1'), ['SRI-2'], 'newer updatedAt: re-read')
+  // entries saved by an older version are plain arrays, and are still served
+  const dir = tmp()
+  const file = join(dir, 'linear-cache.json')
+  writeFileSync(file, JSON.stringify({ 'rel:SRI-2': { at: 0, value: [{ type: 'blocks', relationship: 'blockedBy', related: 'SRI-7' }] } }))
+  const old = new Linear(d.cfg, d.run, undefined, () => 0, file)
+  assert.deepEqual(old.blockedBy('SRI-2'), ['SRI-7'])
+})
