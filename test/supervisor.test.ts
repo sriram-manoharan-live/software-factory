@@ -897,5 +897,10 @@ test('a long tick marks progress after each ticket so the watchdog sees it worki
   let t = now
   superviseTick(d, { now: () => (t += 1000), readRateLimit: noRate })
   assert.ok(marks.length >= 2, 'marked mid-tick and at the end')
+  marks.length = 0
+  d.linear.relations = () => [] // a ready-queue read
+  const before = marks.length
+  superviseTick(d, { now: () => (t += 1000), readRateLimit: noRate })
+  assert.ok(marks.length > before)
   assert.ok(marks.every((m, i) => m > 0 && (i === 0 || m >= marks[i - 1])), 'progress only moves forward')
 })
