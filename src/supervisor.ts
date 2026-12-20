@@ -164,6 +164,7 @@ export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = T
   // One `terminal list` answers every alive check; if the list call fails, each terminal is
   // asked on its own.
   let listed: { at: number; states: Map<string, boolean> | null } | null = null
+  const created = new Set<string>()
   const fromList = (h: string): boolean => {
     if (!listed || clock() - listed.at >= listMs) {
       let states: Map<string, boolean> | null = null
@@ -174,15 +175,19 @@ export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = T
       }
       listed = { at: clock(), states }
     }
-    // A handle the list lacks may be newer than the list: ask for it directly.
-    return listed.states?.get(h) ?? o.terminalAlive(h)
+    if (!listed.states) return o.terminalAlive(h)
+    // The list includes exited terminals, so a handle it lacks is gone, unless it was created
+    // after the list was read: ask for that one directly.
+    return listed.states.get(h) ?? (created.has(h) ? o.terminalAlive(h) : false)
   }
   const m = Object.create(o) as Orca
   m.terminalAlive = (h) => memo(alive, h, () => fromList(h))
   m.screen = (h) => memo(screens, h, () => o.screen(h))
   m.createTerminal = (...args) => {
     listed = null
-    return o.createTerminal(...args)
+    const h = o.createTerminal(...args)
+    created.add(h)
+    return h
   }
   m.send = (h, text, enter) => {
     alive.delete(h)
