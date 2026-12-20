@@ -111,6 +111,12 @@ export class Orca {
     this.call(['terminal', 'close', '--terminal', handle, '--tab'])
   }
 
+  /** Every live terminal Orca knows, in one call: handle -> still connected. */
+  terminalStates(): Map<string, boolean> {
+    const r = this.call<{ terminals: { handle: string; connected?: boolean; status?: string }[] }>(['terminal', 'list'])
+    return new Map(r.terminals.map((t) => [t.handle, t.status !== 'exited' && t.connected !== false]))
+  }
+
   terminalAlive(handle: string): boolean {
     try {
       const r = this.call<{ terminal: { status?: string; connected?: boolean } }>(['terminal', 'show', '--terminal', handle])
