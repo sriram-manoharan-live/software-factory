@@ -49,6 +49,8 @@ export interface SupervisorStatus {
   pid: number
   startedAt: number
   beat: number
+  /** Last time a tick finished a step; the watchdog counts it as alive while a long tick works. */
+  progressAt?: number
   maxAgents: number
   active: number
   queue: string[]
@@ -213,12 +215,20 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
   const readCodexLimit = opts.readCodexLimit ?? ((cwd: string) => codexLimitForCwd(cwd, d.orca.codexHome() ?? undefined, now))
   const live = (): ProviderState => ({ ...pstate, limitedUntil: { ...pstate.limitedUntil, ...limits } })
 
+  // A tick can take minutes when Orca is slow; mark each finished step so the watchdog (which
+  // exits a supervisor wedged in one call) does not kill a tick that is working through tickets.
+  const clock = opts.now ?? Date.now
+  const progress = () => {
+    const doc = d.store.getDoc<SupervisorStatus>('supervisor')
+    if (doc) d.store.putDoc('supervisor', { ...doc, progressAt: clock() })
+  }
   for (const t of activeTickets(d)) {
     try {
       cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live, opts.readApiError ?? apiErrorForCwd, readCodexLimit)
     } catch (e) {
       ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
     }
+    progress()
   }
 
   // Scope / plan / replan agents have no conductor, and a ticket agent can sit on the
@@ -267,6 +277,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
       } catch (e) {
         ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
       }
+      progress()
     }
     boardSyncAt = now
   }
@@ -284,6 +295,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     pid: process.pid,
     startedAt: prev?.pid === process.pid ? prev.startedAt : now,
     beat: now,
+    progressAt: clock(),
     maxAgents: conf.maxAgents,
     active: activeTickets(d).length,
     queue: queue.map((q) => q.id),

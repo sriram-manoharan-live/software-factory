@@ -47,7 +47,7 @@ const watchdog = (file: string, staleMs: number) => {
     const start = Date.now()
     setInterval(() => {
       let beat = 0
-      try { beat = JSON.parse(readFileSync(file, 'utf8')).beat || 0 } catch {}
+      try { const j = JSON.parse(readFileSync(file, 'utf8')); beat = Math.max(j.beat || 0, j.progressAt || 0) } catch {}
       const last = Math.max(beat, start)
       if (Date.now() - last > staleMs) {
         process.stderr.write('supervisor watchdog: no tick for ' + Math.round((Date.now() - last) / 60000) + ' min; exiting so the pane restarts it\\n')
