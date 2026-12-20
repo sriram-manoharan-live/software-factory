@@ -94,6 +94,7 @@ export interface ProjectRecord {
   repo?: string
   phase?: string
   interact?: boolean
+  heal?: { state: 'planning' | 'planned' | 'clean' | 'fixing'; tickets?: string[]; summary?: string }
   tree?: { levels: string[][]; blockedBy: Record<string, string[]> }
   run?: {
     state: 'idle' | 'running' | 'paused' | 'done'
@@ -125,6 +126,8 @@ export interface ProjectRow {
   tree: { stage: number; tickets: string[] }[]
   /** Final QA of the whole project (null until a run finishes or it is started by hand). */
   qa: { state: 'running' | 'passed' | 'failed'; label: string; summary: string | null } | null
+  /** Self-healing: logs analysed into fix tickets. */
+  heal: { state: 'planning' | 'planned' | 'clean' | 'fixing'; tickets: number } | null
 }
 
 export interface AgentCycle {
@@ -278,7 +281,8 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
           label: p.run.qa.state === 'running' ? 'Final QA running' : `Final QA ${p.run.qa.state}: ${p.run.qa.passed ?? 0} passed, ${p.run.qa.failed ?? 0} failed`,
           summary: p.run.qa.summary ?? null
         }
-      : null
+      : null,
+    heal: p.heal ? { state: p.heal.state, tickets: p.heal.tickets?.length ?? 0 } : null
   }))
   const cycle = providers.length
     ? { current: rotation ?? providers[0].id, strategy, agents: providers.map((a) => ({ id: a.id, label: PROVIDER_LABEL[a.id] ?? a.id, pct: a.pct, unavailable: a.unavailable })) }

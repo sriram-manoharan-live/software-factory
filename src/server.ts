@@ -10,6 +10,8 @@ import { handoff } from './handoff.ts'
 import { STAGE_IDS } from './config.ts'
 import { pauseProject, replanProject, resumeProject, startProject } from './projectrun.ts'
 import { launchProjectQa } from './projectqa.ts'
+import { launchPreprod } from './preprod.ts'
+import { planHealing, workOnHealing } from './heal.ts'
 import { actOnTicket, answerTicket, closeTicket, projectView, startReady, startTicket, type Deps, type ProjectView } from './factory.ts'
 import { modelFor, STAGES } from './pipeline.ts'
 import { setSettings, settings, startSupervisorPane, type SupervisorStatus } from './supervisor.ts'
@@ -117,9 +119,21 @@ export function api(base: Deps, cache: ViewCache, method: string, path: string, 
     if (verb === 'replan') return { status: 200, body: replanProject(d, id, typeof body.goal === 'string' ? body.goal : undefined) }
     return { status: 200, body: verb === 'start' ? startProject(d, id) : verb === 'pause' ? pauseProject(d, id) : resumeProject(d, id) }
   }
+  if (method === 'POST' && res === 'projects' && id && verb === 'prod-ready') {
+    cache.clear()
+    return { status: 200, body: { terminal: launchPreprod(d, id, true) } }
+  }
   if (method === 'POST' && res === 'projects' && id && verb === 'qa') {
     cache.clear()
     return { status: 200, body: { terminal: launchProjectQa(d, id) } }
+  }
+  if (method === 'POST' && res === 'projects' && id && verb === 'heal-plan') {
+    cache.clear()
+    return { status: 200, body: { terminal: planHealing(d, id) } }
+  }
+  if (method === 'POST' && res === 'projects' && id && verb === 'heal-fix') {
+    cache.clear()
+    return { status: 200, body: workOnHealing(d, id) }
   }
   if (method === 'POST' && res === 'projects' && id && verb === 'interact') {
     cache.clear()

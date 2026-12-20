@@ -1,7 +1,7 @@
 // The conductor drives one ticket's agent through the pipeline, one stage per agent turn.
 // `decide` is pure; `conductTick` applies its actions; `conduct` loops until the ticket ends.
 import { autoAnswer } from './autonomy.ts'
-import type { FactoryConfig, StageId } from './config.ts'
+import { LEAN_SKIP, type FactoryConfig, type StageId } from './config.ts'
 import { backgroundTasksForCwd, contextTokensForCwd } from './context.ts'
 import { sleepMs } from './exec.ts'
 import { agentSettings, tuned } from './agentsettings.ts'
@@ -255,7 +255,9 @@ export function conductTick(base: Deps, identifier: string, turnSeen: boolean, o
       cycleAt = obs.provider = spreadProvider(d.cfg, state, last ?? d.cfg.providers.order.at(-1)!, load, now)
     } else obs.provider = spillProvider(d.cfg, state, cycleAt, load, now)
   }
-  let actions = decide(rec, obs, d.cfg, d.factoryRoot)
+  const lean = d.store.getProject(rec.projectId)?.lean
+  const ticketCfg = lean ? { ...d.cfg, pipeline: { ...d.cfg.pipeline, skipStages: [...LEAN_SKIP] } } : d.cfg
+  let actions = decide(rec, obs, ticketCfg, d.factoryRoot)
   // While the supervisor is pausing for usage limits, do not open a new stage (that is a new burst
   // of API calls); finishing the pipeline and status changes still go through.
   const wantsStage = actions.some((a) => a.kind === 'start-stage')

@@ -184,6 +184,18 @@ each open feature PR into it. It records conflicts and each feature's diff and c
 `.sf/combo/<id>.json`, then starts `/sf-combo-test`. That agent runs the full suite, each feature's
 tests, and their interactions, then `sf combo-report` posts the result to every ticket involved.
 
+## Self-healing
+
+Every project run logs to `~/.software-factory/logs/<projectId>/run.log`: run events, supervisor
+events (retries, restarts, rate limits, errors) and every stage done or failed. A project can add
+its own logs in `.sf/heal.json` (`{"logs": ["~/.my-app/logs"]}`, e.g. Job Applier's step log).
+
+- **Plan healing** (Action Center, plugin, `sf heal plan <id>`; skill `sf-heal`): an agent reads the
+  logs, groups failures by root cause and creates fix tickets that depend on the last existing
+  stage, so they form a final stage after the current tickets. Works on every project.
+- **Work on healing fixes** (`sf heal fix <id>`): runs those tickets as a new run, then purges the
+  analysed logs so the next analysis only sees new activity.
+
 ## Final QA
 
 When every ticket of a project run is done, the factory opens **`/sf-project-qa`** in the project's
@@ -373,6 +385,12 @@ sf supervisor set --max-agents 8 --auto-start on
 # Final QA of a finished project (also the "Test entire project" button in the Action Center and plugin)
 sf project qa <id>                           # open the QA agent: tests everything with dummy data, files bug tickets, loops
 sf config                                    # effective config (pipeline.finalQa, pipeline.finalQaMaxRounds, ...)
+
+# Self-healing (logs -> fix tickets), also the "Plan healing" and "Work on healing fixes" buttons
+sf heal plan <id>                            # agent reads the project's logs, creates fix tickets as a final stage
+sf heal fix <id>                             # run the fix tickets, then purge the analysed logs
+sf heal logs <id>                            # print the log files (<home>/logs/<id>/run.log)
+sf heal purge <id>                           # delete the logs without fixing
 
 # One ticket
 sf status [<ID>]    sf history <ID>    sf act <ID> "<prompt>"    sf answer <ID> <option|text>

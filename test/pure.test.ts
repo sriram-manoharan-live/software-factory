@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { configPath, deepMerge, defaultConfig, loadConfig, validateConfig } from '../src/config.ts'
+import { configPath, LEAN_SKIP, deepMerge, defaultConfig, loadConfig, validateConfig } from '../src/config.ts'
 import { backgroundTasksForCwd, claudeProjectDir, contextTokensForCwd, contextTokensFromTranscript, latestTranscript, pendingBackgroundTasks } from '../src/context.ts'
 import { buildGraph, compareIds, CycleError, findCycle, layoutGraph, readyTickets } from '../src/graph.ts'
 import { contextActionBefore, contextPct, firstStage, isComplex, modelFor, nextStage, STAGES, stageDef, stagePrompt } from '../src/pipeline.ts'
@@ -48,6 +48,9 @@ test('pipeline: order, next stage, models, context policy', () => {
   assert.throws(() => stageDef('nope'), /unknown stage/)
   assert.equal(nextStage('plan', cfg), 'implement')
   assert.equal(nextStage('qa', cfg), 'merge')
+  const lean = { pipeline: { ...cfg.pipeline, skipStages: [...LEAN_SKIP] } }
+  assert.equal(nextStage('commit_push', lean), 'sync_main', 'lean tickets skip every review stage')
+  assert.equal(nextStage('implement', lean), 'commit_push')
   assert.equal(nextStage('merge', cfg), null)
   assert.equal(nextStage('qa', { pipeline: { ...cfg.pipeline, autoMerge: false } }), null)
 

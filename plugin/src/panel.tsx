@@ -70,7 +70,7 @@ async function reply(id: string, text: string): Promise<void> {
   if (r.ok) set(answer, '')
 }
 
-async function projectAction(p: ProjectRow, action: 'start' | 'pause' | 'resume' | 'replan' | 'qa'): Promise<void> {
+async function projectAction(p: ProjectRow, action: 'start' | 'pause' | 'resume' | 'replan' | 'qa' | 'heal-plan' | 'heal-fix'): Promise<void> {
   report(p.name, await plugin.request('sf.project', { id: p.id, action }))
 }
 
@@ -297,6 +297,16 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
                 </Button>
               ) : null}
               {/* Final QA starts by itself when a run finishes; this runs it (again) by hand. */}
+              {p.planned ? (
+                <Button size="sm" icon="play" variant="outline" disabled={p.heal?.state === 'planning'} onPress={() => projectAction(p, 'heal-plan')}>
+                  Plan healing
+                </Button>
+              ) : null}
+              {p.heal?.tickets && p.heal.state !== 'fixing' ? (
+                <Button size="sm" icon="play" variant="outline" onPress={() => projectAction(p, 'heal-fix')}>
+                  Work on healing fixes
+                </Button>
+              ) : null}
               {p.state === 'done' || p.qa ? (
                 <Button size="sm" icon="play" variant="outline" disabled={p.qa?.state === 'running'} onPress={() => projectAction(p, 'qa')}>
                   {p.qa ? 'Test entire project again' : 'Test entire project'}

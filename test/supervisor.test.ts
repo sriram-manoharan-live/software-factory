@@ -271,11 +271,25 @@ test('supervisor repairs: dead agents, ended or stalled conductors, failed stage
   r = tick()
   assert.match(d.world.sentTo(rec.agentTerminal!).at(-1)!, /retry 2\/2; it failed with: no note/)
   d.store.updateTicket('SRI-1', (x) => ({ ...x, status: 'failed', stages: { implement: { status: 'failed' } } }))
+  d.cfg.supervisor.retryUntilFixed = false
   r = tick()
   assert.equal(r.events[0].kind, 'gave-up')
   assert.deepEqual(tick().events, [], 'gives up once')
   t = d.store.getTicket('SRI-1')!
   assert.equal(t.status, 'failed')
+
+  // retryUntilFixed: after every agent has tried, wait the cooldown, then start a new cycle
+  d.cfg.supervisor.retryUntilFixed = true
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, retries: { implement: 2 } }))
+  r = tick()
+  assert.match(r.events[0].message, /failed on every agent; trying again/)
+  assert.deepEqual(tick().events, [], 'waits out the cooldown')
+  d.store.updateTicket('SRI-1', (x) => ({ ...x, retryAfter: now - 1 }))
+  r = tick()
+  assert.match(r.events[0].message, /new retry cycle/)
+  assert.equal(d.store.getTicket('SRI-1')!.retries!.implement, 0)
+  r = tick()
+  assert.equal(r.events[0].kind, 'retry', 'retries again after the cycle restarts')
 
   // agent pane gone: restarted (conversation continues)
   d.world.terminals[rec.agentTerminal!].alive = false
@@ -792,4 +806,32 @@ test('conductor: a turn ended by a usage limit is not treated as a question', ()
   assert.deepEqual(tick().actions, [])
   d.store.putDoc('supervisor', {})
   assert.deepEqual(tick().actions, [{ kind: 'status', status: 'needs_input' }])
+})
+
+test('a blocker a replan cancelled does not block starting a ticket', () => {
+  const d = seeded()
+  const w = d.world
+  w.addIssue('SRI-9', 'Old scaffold', { project: { id: 'p1' }, state: { name: 'Canceled', type: 'canceled' } })
+  w.addIssue('SRI-10', 'Page', { project: { id: 'p1' }, blockedBy: ['SRI-9'] })
+  startTicket(d, 'SRI-10')
+  assert.equal(d.store.getTicket('SRI-10')?.status, 'running')
+})
+
+test('the supervisor re-asserts each ticket board status every few minutes', () => {
+  let now = 1_000_000
+  const d = seeded(() => now)
+  startTicket(d, 'SRI-3')
+  const rec = d.store.getTicket('SRI-3')!
+  const wt = d.world.worktrees[rec.worktreePath as string]
+  wt.status = 'completed' // drifted: shown green while the ticket is still running
+  superviseTick(d, { now: () => now, readRateLimit: noRate })
+  assert.equal(wt.status, 'in-progress', 'first tick re-syncs')
+  wt.status = 'completed'
+  now += 60_000
+  superviseTick(d, { now: () => now, readRateLimit: noRate })
+  assert.equal(wt.status, 'completed', 'not again within the resync window')
+  now += 5 * 60_000
+  delete d.world.worktrees[rec.worktreePath as string] // a sync that fails is reported, not fatal
+  const r = superviseTick(d, { now: () => now, readRateLimit: noRate })
+  assert.ok(r.events.some((e) => e.kind === 'error' && e.ticket === 'SRI-3'))
 })

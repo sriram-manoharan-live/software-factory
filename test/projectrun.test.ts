@@ -300,3 +300,19 @@ test('cli + api: project run verbs, answer, history', async () => {
   writeFileSync(join(tmp(), 'x'), '')
   assert.ok(rec)
 })
+
+test('lean project: tickets skip the review stages (shown as skipped) and go from commit_push to sync_main', () => {
+  const d = seeded()
+  markPlanned(d, 'p1')
+  d.store.updateProject('p1', (p) => ({ ...p, lean: true }))
+  startProject(d, 'p1')
+  const rec = startTicket(d, 'SRI-1')
+  const agent = { state: 'done', worktreeId: `repo-1::${d.world.wtRoot}/sri-1`, terminalHandle: rec.agentTerminal!, sessionId: 's' } as (typeof d.world.agents)[number]
+  d.world.agents.push(agent)
+  const view = projectView(d, 'p1').tickets.find((t) => t.id === 'SRI-1')!
+  assert.equal(view.stages.find((s) => s.id === 'security_review')!.status, 'skipped')
+  assert.equal(view.stages.find((s) => s.id === 'implement')!.status, 'pending')
+  d.store.updateTicket('SRI-1', (t) => ({ ...t, stage: 'commit_push', stageDoneThisTurn: true, stages: { commit_push: { status: 'done' } }, agentDoneAt: -1e9 }))
+  conductTick(d, 'SRI-1', true, { readTokens: () => null, readBackground: () => [], sleep: () => {} })
+  assert.equal(d.store.getTicket('SRI-1')!.stage, 'sync_main')
+})

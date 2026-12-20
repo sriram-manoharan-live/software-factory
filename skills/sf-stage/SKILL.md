@@ -32,7 +32,10 @@ dependencies' merged code, and the repo. Write a short implementation plan to
 `.sf/tickets/<TICKET>.md` (approach, files, tests, risks). Do not write code yet.
 
 **implement** — Build the plan with tests for every acceptance criterion. Run the test suite
-until it passes. Keep the change scoped to the ticket.
+until it passes. Keep the change scoped to the ticket. **Every acceptance criterion needs an
+automated test, written in this stage** (unit tests, plus integration/e2e where the criterion is
+user-visible), and every bug you fix gets a regression test. Do not report `implement` done with a
+failing, skipped or missing test; if a stage fails, diagnose and fix it rather than weakening a test.
 
 **commit_push** — Commit with a message `<TICKET>: <summary>` on the ticket's own branch (it was
 created off `main` and is named after the ticket — never commit to `main`), then run

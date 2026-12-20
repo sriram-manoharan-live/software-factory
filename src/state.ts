@@ -9,7 +9,7 @@ import type { AgentState, TicketStatus } from './status.ts'
 
 export interface RunLogEntry {
   at: number
-  kind: 'started' | 'stage' | 'paused' | 'resumed' | 'replan' | 'finished' | 'qa'
+  kind: 'started' | 'stage' | 'paused' | 'resumed' | 'replan' | 'finished' | 'qa' | 'preprod'
   message: string
 }
 
@@ -40,7 +40,35 @@ export interface ProjectQa {
   assets?: { name: string; url: string }[]
 }
 
+/** Self-healing: logs analysed into fix tickets that run as a final stage. */
+export interface ProjectHeal {
+  state: 'planning' | 'planned' | 'clean' | 'fixing'
+  at: number
+  terminal?: string
+  tickets?: string[]
+  summary?: string
+}
+
+/**
+ * Pre-prod ready phase: project-wide reviews (architecture, security, code, adversarial, PR
+ * comments) then simplify, run once on the finished repo (skill sf-preprod).
+ */
+export interface ProjectPreprod {
+  state: 'running' | 'done'
+  startedAt: number
+  finishedAt?: number
+  terminal?: string
+  /** Started by the "Prod ready" button: the run was paused for it and resumes afterwards. */
+  demand?: boolean
+  resumeAfter?: boolean
+  summary?: string
+}
+
 export interface ProjectRecord {
+  /** Lean per-ticket pipeline: reviews move to the pre-prod phase at the end of the run. */
+  lean?: boolean
+  preprod?: ProjectPreprod
+  heal?: ProjectHeal
   /** Agents' questions wait for a person; otherwise the factory answers them itself. */
   interact?: boolean
   /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask Linear). */
@@ -142,6 +170,8 @@ export interface TicketRecord {
   rateLimitedUntil?: number | null
   /** Process id of the conductor driving this ticket (only one may run). */
   conductorPid?: number
+  /** When a stage that exhausted every agent may start over (retryUntilFixed). */
+  retryAfter?: number | null
   /** Automatic retries used per stage. */
   retries?: Partial<Record<StageId, number>>
   /** When the agent was first seen idle in its current idle spell (question debounce). */

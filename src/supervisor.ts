@@ -3,6 +3,7 @@
 // tickets as slots free up, and repairs what it can: dead agents, stale conductors, failed
 // stages (bounded retries) and agents parked on a rate-limit error. Its status is written to
 // <state>/supervisor.json for the Action Center and plugin.
+import { appendLog } from './heal.ts'
 import { interactive } from './autonomy.ts'
 import { acceptTrust, pidAlive, USAGE_RESET_PROMPT } from './conductor.ts'
 import type { StageId } from './config.ts'
@@ -58,11 +59,16 @@ export interface SupervisorStatus {
   agents: AgentRow[]
   events: SupervisorEvent[]
   lastStartAt: number | null
+  /** When every ticket's Orca board status was last re-asserted (see BOARD_RESYNC_MS). */
+  boardSyncAt?: number | null
   /** Providers that hit a rate limit, and when it lifts (conductors avoid them). */
   providerLimits: Partial<Record<ProviderId, number>>
   /** Each provider in failover order: installed, usage, and why it cannot take work (or null). */
   providers: { id: ProviderId; installed: boolean; pct: number | null; unavailable: string | null }[]
 }
+
+/** How often the supervisor re-asserts every ticket's Orca board status. */
+export const BOARD_RESYNC_MS = 5 * 60_000
 
 export interface SupervisorSettings {
   maxAgents?: number
@@ -140,7 +146,11 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
   const prev = d.store.getDoc<SupervisorStatus>('supervisor')
   const conf = settings(d)
   const events: SupervisorEvent[] = []
-  const ev = (e: Omit<SupervisorEvent, 'at'>) => events.push({ at: now, ...e })
+  const ev = (e: Omit<SupervisorEvent, 'at'>) => {
+    events.push({ at: now, ...e })
+    const pid = e.project ?? (e.ticket ? d.store.getTicket(e.ticket)?.projectId : undefined)
+    if (pid) appendLog(d, pid, `supervisor:${e.kind}`, e.message)
+  }
   // Recomputed every tick from live rate-limit hits (a hit stays the agent's latest turn until it
   // resumes), so a stale or miscomputed cooldown can never outlive its cause.
   let cooldownUntil: number | null = null
@@ -194,6 +204,20 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     }
   }
 
+  // Re-assert each ticket's board status now and then: only stage changes set it, so a workspace
+  // that drifted (e.g. marked completed while still in QA) would otherwise keep the wrong colour.
+  let boardSyncAt = prev?.boardSyncAt ?? null
+  if (boardSyncAt === null || now - boardSyncAt >= BOARD_RESYNC_MS) {
+    for (const t of d.store.listTickets().filter((x) => x.worktreeSelector && x.status !== 'closed')) {
+      try {
+        syncSidebar(d, t)
+      } catch (e) {
+        ev({ kind: 'error', ticket: t.identifier, project: t.projectId, message: (e as Error).message })
+      }
+    }
+    boardSyncAt = now
+  }
+
   // Marker files: where each project and its tickets stand.
   for (const p of d.store.listProjects().filter((x) => x.run)) {
     try {
@@ -217,6 +241,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     agents: activeTickets(d).map(agentRow),
     events: [...events, ...(prev?.events ?? [])].slice(0, 200),
     lastStartAt,
+    boardSyncAt,
     providerLimits: limits,
     providers: d.cfg.providers.order.map((id) => ({ id, installed: live().installed[id] === true, pct: live().usage[id].pct, unavailable: unavailableReason(d.cfg, id, live(), now) }))
   }
@@ -390,6 +415,14 @@ function repair(
       d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [stage]: 0 }, triedProviders: { ...r.triedProviders, [stage]: [...(r.triedProviders?.[stage] ?? []), provider] } }))
       handoff(d, id, next, { reason: `${stageDef(stage).label} still failing`, state: live(), retries: 0 })
       ev({ kind: 'switched-provider', ...base, message: `${id}: ${stageDef(stage).label} still failing; trying ${PROVIDER_LABEL[next]}` })
+    } else if (d.cfg.supervisor.retryUntilFixed && used > d.cfg.supervisor.maxRetries && t.retryAfter && now >= t.retryAfter) {
+      // Every agent has had its turn and the cooldown passed: start the whole cycle over.
+      const stage = t.stage
+      d.store.updateTicket(id, (r) => ({ ...r, retryAfter: null, retries: { ...r.retries, [stage]: 0 }, triedProviders: { ...r.triedProviders, [stage]: [] } }))
+      ev({ kind: 'retry', ...base, message: `${id}: ${stageDef(stage).label} still failing; starting a new retry cycle` })
+    } else if (used === d.cfg.supervisor.maxRetries && d.cfg.supervisor.retryUntilFixed) {
+      d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [t.stage as string]: used + 1 }, retryAfter: now + d.cfg.supervisor.retryCooldownMs }))
+      ev({ kind: 'retry', ...base, message: `${id}: ${stageDef(t.stage).label} failed on every agent; trying again in ${Math.round(d.cfg.supervisor.retryCooldownMs / 60000)} min` })
     } else if (used === d.cfg.supervisor.maxRetries) {
       d.store.updateTicket(id, (r) => ({ ...r, retries: { ...r.retries, [t.stage as string]: used + 1 } }))
       ev({ kind: 'gave-up', ...base, message: `${id}: ${stageDef(t.stage).label} still failing after ${used} retries; needs a person` })

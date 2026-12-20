@@ -8,12 +8,15 @@ import type { ProjectRecord, ProjectRun, RunLogEntry } from './state.ts'
 import { projectReport } from './report.ts'
 import { postToSummary } from './summary.ts'
 import { launchProjectQa } from './projectqa.ts'
+import { appendLog } from './heal.ts'
+import { afterRun } from './preprod.ts'
 
 export function runOf(p: ProjectRecord): ProjectRun {
   return p.run ?? { state: 'idle', runs: 0, log: [] }
 }
 
 function update(d: Deps, id: string, fn: (run: ProjectRun, p: ProjectRecord) => ProjectRun, log: Omit<RunLogEntry, 'at'>): ProjectRecord {
+  appendLog(d, id, log.kind, log.message)
   return d.store.updateProject(id, (p) => {
     const next = fn(runOf(p), p)
     return { ...p, run: { ...next, log: [...next.log, { at: d.store.now(), ...log }].slice(-200) } }
@@ -89,7 +92,15 @@ export function advance(d: Deps, view: ProjectView): string[] {
     }
     // Every ticket passed its own QA; now test the whole project end to end.
     const rounds = (must(d, id).run?.log ?? []).filter((e) => e.message === 'final QA started').length
-    if (d.cfg.pipeline.finalQa && rounds >= d.cfg.pipeline.finalQaMaxRounds) {
+    if (must(d, id).lean) {
+      // Lean project: pre-prod ready phase, then self-healing, then final QA (see preprod.ts).
+      try {
+        if (rounds >= d.cfg.pipeline.finalQaMaxRounds) update(d, id, (r) => r, { kind: 'qa', message: `final QA stopped after ${rounds} rounds; review the open bugs` })
+        else afterRun(d, id)
+      } catch (e) {
+        update(d, id, (r) => r, { kind: 'preprod', message: `post-run step could not start: ${(e as Error).message}` })
+      }
+    } else if (d.cfg.pipeline.finalQa && rounds >= d.cfg.pipeline.finalQaMaxRounds) {
       update(d, id, (r) => r, { kind: 'qa', message: `final QA stopped after ${rounds} rounds; review the open bugs` })
     } else if (d.cfg.pipeline.finalQa) {
       try {
