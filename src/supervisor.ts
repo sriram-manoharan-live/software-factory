@@ -222,15 +222,18 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     const doc = d.store.getDoc<SupervisorStatus>('supervisor')
     if (doc) d.store.putDoc('supervisor', { ...doc, progressAt: clock() })
   }
-  // Building the ready queue reads every ticket's relations from Linear (seconds each): each read
-  // counts as progress too.
+  // Building the ready queue reads every ticket (and its relations) from Linear, seconds each:
+  // each read counts as progress too.
   const baseLinear = d.linear
   const linear = Object.create(baseLinear) as typeof baseLinear
-  linear.relations = (id) => {
-    const r = baseLinear.relations(id)
+  const marked = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => {
+    const r = f.apply(baseLinear, a)
     progress()
     return r
   }
+  linear.relations = marked(baseLinear.relations)
+  linear.getIssue = marked(baseLinear.getIssue)
+  linear.listProjectIssues = marked(baseLinear.listProjectIssues)
   d.linear = linear
   for (const t of activeTickets(d)) {
     try {
