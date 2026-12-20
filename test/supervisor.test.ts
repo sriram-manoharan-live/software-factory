@@ -838,24 +838,47 @@ test('the supervisor re-asserts each ticket board status every few minutes', () 
 
 test('a tick reuses terminal reads for a few seconds and forgets them after typing', () => {
   const calls: string[] = []
+  let listFails = false
   const fake = {
+    terminalStates: () => {
+      calls.push('list')
+      if (listFails) throw new Error('orca busy')
+      return new Map([['t1', true], ['t2', false]])
+    },
     terminalAlive: (h: string) => (calls.push(`alive ${h}`), true),
     screen: (h: string) => (calls.push(`screen ${h}`), `screen of ${h}`),
-    send: (h: string, t: string, enter?: boolean) => void calls.push(`send ${h} ${t} ${enter}`)
+    send: (h: string, t: string, enter?: boolean) => void calls.push(`send ${h} ${t} ${enter}`),
+    createTerminal: (sel: string) => (calls.push(`create ${sel}`), 't9')
   } as unknown as Orca
   let now = 0
-  const m = memoTerminals(fake, () => now, 1000)
+  const m = memoTerminals(fake, () => now, 1000, 5000)
   assert.equal(m.terminalAlive('t1'), true)
+  assert.equal(m.terminalAlive('t2'), false)
   assert.equal(m.screen('t1'), 'screen of t1')
   m.terminalAlive('t1')
   m.screen('t1')
-  assert.deepEqual(calls, ['alive t1', 'screen t1'], 'second reads are memoised')
+  assert.deepEqual(calls, ['list', 'screen t1'], 'one list answers every alive check; reads are memoised')
+  assert.equal(m.terminalAlive('t3'), true)
+  assert.equal(calls.at(-1), 'alive t3', 'a handle the list lacks is asked directly')
   m.send('t1', 'hi', false)
   m.screen('t1')
   m.terminalAlive('t1')
-  assert.deepEqual(calls.slice(2), ['send t1 hi false', 'screen t1', 'alive t1'], 'typing forgets the terminal')
+  assert.deepEqual(calls.slice(3), ['send t1 hi false', 'screen t1', 'list'], 'typing forgets the terminal and the list')
+  assert.equal(m.createTerminal('path:/x', 'x', 'cmd'), 't9')
+  m.terminalAlive('t9')
+  assert.deepEqual(calls.slice(6), ['create path:/x', 'list', 'alive t9'], 'a new terminal refreshes the list')
   now = 1000
   m.screen('t1')
-  assert.equal(calls.at(-1), 'screen t1', 'expired after the window')
+  assert.equal(calls.at(-1), 'screen t1', 'screens expire after their window')
+  now = 7000
+  listFails = true
+  assert.equal(m.terminalAlive('t5'), true)
+  assert.deepEqual(calls.slice(-2), ['list', 'alive t5'], 'a failed list falls back to asking each terminal')
   assert.equal(typeof memoTerminals(fake).screen, 'function', 'defaults to the real clock')
+})
+
+test('orca lists every terminal state in one call', () => {
+  const d = makeDeps()
+  const h = d.orca.createTerminal('path:/x', 'x', 'cmd')
+  assert.equal(d.orca.terminalStates().get(h), true)
 })

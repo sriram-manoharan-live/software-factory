@@ -159,6 +159,8 @@ export class World {
         this.onSend?.(t.handle, this.flag(rest, 'text') as string)
         return this.ok({ accepted: true })
       }
+      case 'terminal list':
+        return this.ok({ terminals: Object.values(this.terminals).map((t) => ({ handle: t.handle, status: t.alive ? 'running' : 'exited', connected: t.alive })) })
       case 'terminal show': {
         const t = this.terminals[this.flag(rest, 'terminal') as string]
         if (!t) return this.err('terminal_not_found', 'gone')

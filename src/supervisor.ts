@@ -141,13 +141,15 @@ export interface TickReport {
 
 /** How long one tick trusts a terminal's alive/screen read (Orca calls take seconds under load). */
 export const TERMINAL_MEMO_MS = 10_000
+/** How long one `terminal list` answers alive checks within a tick. */
+export const TERMINAL_LIST_MS = 60_000
 
 /**
  * An Orca whose terminalAlive/screen answers are reused for a few seconds: a tick checks each
  * ticket's panes several times (pane gone, loop ended, usage prompt, trust prompt), and each read
  * is a CLI call. Typing into a terminal forgets what was read from it.
  */
-export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = TERMINAL_MEMO_MS): Orca {
+export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = TERMINAL_MEMO_MS, listMs = TERMINAL_LIST_MS): Orca {
   const alive = new Map<string, { at: number; v: boolean }>()
   const screens = new Map<string, { at: number; v: string }>()
   const memo = <T>(m: Map<string, { at: number; v: T }>, h: string, read: () => T): T => {
@@ -157,12 +159,33 @@ export function memoTerminals(o: Orca, clock: () => number = Date.now, ttlMs = T
     m.set(h, { at: clock(), v })
     return v
   }
+  // One `terminal list` answers every alive check; if the list call fails, each terminal is
+  // asked on its own.
+  let listed: { at: number; states: Map<string, boolean> | null } | null = null
+  const fromList = (h: string): boolean => {
+    if (!listed || clock() - listed.at >= listMs) {
+      let states: Map<string, boolean> | null = null
+      try {
+        states = o.terminalStates()
+      } catch {
+        // fall back to per-terminal reads
+      }
+      listed = { at: clock(), states }
+    }
+    // A handle the list lacks may be newer than the list: ask for it directly.
+    return listed.states?.get(h) ?? o.terminalAlive(h)
+  }
   const m = Object.create(o) as Orca
-  m.terminalAlive = (h) => memo(alive, h, () => o.terminalAlive(h))
+  m.terminalAlive = (h) => memo(alive, h, () => fromList(h))
   m.screen = (h) => memo(screens, h, () => o.screen(h))
+  m.createTerminal = (...args) => {
+    listed = null
+    return o.createTerminal(...args)
+  }
   m.send = (h, text, enter) => {
     alive.delete(h)
     screens.delete(h)
+    listed = null
     return o.send(h, text, enter)
   }
   return m
