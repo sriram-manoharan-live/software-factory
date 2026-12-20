@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { CommandError, must, realRunner, runJson, sleepMs } from '../src/exec.ts'
 import { AGENT_ALLOW, bootstrapRepo, scaffoldFiles, slugify } from '../src/github.ts'
-import { Linear, toIssue } from '../src/linear.ts'
+import { Linear, relationList, toIssue } from '../src/linear.ts'
 import { pathSelector } from '../src/orca.ts'
 import { applyPlan, ticketBody, validatePlan, type Plan } from '../src/plan.ts'
 import { Store } from '../src/state.ts'
@@ -456,4 +456,14 @@ test('a project listing seeds the issue cache and its updatedAt refreshes stale 
   writeFileSync(file, JSON.stringify({ 'rel:SRI-2': { at: 0, value: [{ type: 'blocks', relationship: 'blockedBy', related: 'SRI-7' }] } }))
   const old = new Linear(d.cfg, d.run, undefined, () => 0, file)
   assert.deepEqual(old.blockedBy('SRI-2'), ['SRI-7'])
+  // an entry in a shape this version does not know (saved by other code) is read again, not crashed on
+  w.issues['SRI-2'].blockedBy = ['SRI-1']
+  writeFileSync(file, JSON.stringify({ 'rel:SRI-2': { at: 0, value: { version: 9, edges: [] } } }))
+  const newer = new Linear(d.cfg, d.run, undefined, () => 0, file)
+  assert.deepEqual(newer.blockedBy('SRI-2'), ['SRI-1'])
+  // ...and when Linear cannot answer either, the error says why instead of "filter is not a function"
+  writeFileSync(file, JSON.stringify({ 'rel:SRI-2': { at: 0, value: 'garbage' } }))
+  const down = new Linear(d.cfg, () => ({ code: 1, stdout: '', stderr: 'Linear is down' }), undefined, () => 0, file)
+  assert.throws(() => down.relations('SRI-2'), /relations of SRI-2 are unreadable/)
+  assert.equal(relationList(null), null)
 })

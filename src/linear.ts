@@ -53,6 +53,13 @@ interface RawIssue {
   updatedAt?: string
 }
 
+/** A cached relations entry as a list: a plain array (older versions) or `{ stamp, relations }`; null for any other shape. */
+export function relationList(v: unknown): Relation[] | null {
+  if (Array.isArray(v)) return v as Relation[]
+  const r = (v as { relations?: unknown } | null)?.relations
+  return Array.isArray(r) ? (r as Relation[]) : null
+}
+
 export function toIssue(r: RawIssue): LinearIssue {
   return {
     id: r.id,
@@ -293,12 +300,19 @@ export class Linear {
     const hit = this.cache.get(key)?.value as { stamp?: string; relations: Relation[] } | Relation[] | undefined
     // The issue changed since its relations were read (e.g. a replan rewired it): read them again.
     if (stamp && hit && !Array.isArray(hit) && hit.stamp && hit.stamp !== stamp) this.expire(key)
-    const v = this.cached<{ stamp?: string; relations: Relation[] } | Relation[]>(key, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.RELATIONS_TTL_MS, () => {
-      const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'], undefined, Linear.READ_TIMEOUT_MS)
-      return { stamp, relations: r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier })) }
-    })
-    // Entries saved before stamps existed are plain arrays.
-    return Array.isArray(v) ? v : v.relations
+    const read = () =>
+      this.cached<unknown>(key, this.finished(identifier) ? Linear.FINISHED_TTL_MS : Linear.RELATIONS_TTL_MS, () => {
+        const r = this.orca<{ relations: { type: string; relationship: string; relatedIssue: { identifier: string } }[] }>(['issue', identifier, '--relations'], undefined, Linear.READ_TIMEOUT_MS)
+        return { stamp, relations: r.relations.map((x) => ({ type: x.type, relationship: x.relationship, related: x.relatedIssue.identifier })) }
+      })
+    // The cache file is shared by every factory process, and one running other code may have
+    // saved an entry in a shape this one does not know: read such an entry again from Linear.
+    const known = relationList(read())
+    if (known) return known
+    this.expire(key)
+    const fresh = relationList(read())
+    if (!fresh) throw new Error(`relations of ${identifier} are unreadable (Linear did not answer and the cached entry is from another version)`)
+    return fresh
   }
 
   /** Identifiers that block `identifier`. */
