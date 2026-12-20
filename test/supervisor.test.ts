@@ -882,3 +882,20 @@ test('orca lists every terminal state in one call', () => {
   const h = d.orca.createTerminal('path:/x', 'x', 'cmd')
   assert.equal(d.orca.terminalStates().get(h), true)
 })
+
+test('a long tick marks progress after each ticket so the watchdog sees it working', () => {
+  let now = 1_000_000
+  const d = seeded(() => now)
+  superviseTick(d, { now: () => now, readRateLimit: noRate }) // first tick: no earlier status to mark
+  startTicket(d, 'SRI-3')
+  const marks: number[] = []
+  const put = d.store.putDoc.bind(d.store)
+  d.store.putDoc = ((k: Parameters<typeof put>[0], v: unknown) => {
+    if (k === 'supervisor') marks.push((v as { progressAt?: number }).progressAt ?? -1)
+    return put(k, v as never)
+  }) as typeof d.store.putDoc
+  let t = now
+  superviseTick(d, { now: () => (t += 1000), readRateLimit: noRate })
+  assert.ok(marks.length >= 2, 'marked mid-tick and at the end')
+  assert.ok(marks.every((m, i) => m > 0 && (i === 0 || m >= marks[i - 1])), 'progress only moves forward')
+})
