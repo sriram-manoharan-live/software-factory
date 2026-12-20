@@ -14,7 +14,7 @@ import { startProject } from '../src/projectrun.ts'
 import { Orca } from '../src/orca.ts'
 import { adversaryPrompt, chooseAdversary, codexBin, copilotGate, copilotReviewed, listThreads, prRef, requestCopilot, resolveThread, runAdversary } from '../src/review.ts'
 import { api, ViewCache } from '../src/server.ts'
-import { isPaused, readyQueue, setSettings, settings, startSupervisorPane, supervise, superviseTick, throttle, type SupervisorStatus } from '../src/supervisor.ts'
+import { isPaused, memoTerminals, readyQueue, setSettings, settings, startSupervisorPane, supervise, superviseTick, throttle, type SupervisorStatus } from '../src/supervisor.ts'
 import { makeDeps, tmp, type Call } from './fake.ts'
 
 const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '' })
@@ -834,4 +834,28 @@ test('the supervisor re-asserts each ticket board status every few minutes', () 
   delete d.world.worktrees[rec.worktreePath as string] // a sync that fails is reported, not fatal
   const r = superviseTick(d, { now: () => now, readRateLimit: noRate })
   assert.ok(r.events.some((e) => e.kind === 'error' && e.ticket === 'SRI-3'))
+})
+
+test('a tick reuses terminal reads for a few seconds and forgets them after typing', () => {
+  const calls: string[] = []
+  const fake = {
+    terminalAlive: (h: string) => (calls.push(`alive ${h}`), true),
+    screen: (h: string) => (calls.push(`screen ${h}`), `screen of ${h}`),
+    send: (h: string, t: string, enter?: boolean) => void calls.push(`send ${h} ${t} ${enter}`)
+  } as unknown as Orca
+  let now = 0
+  const m = memoTerminals(fake, () => now, 1000)
+  assert.equal(m.terminalAlive('t1'), true)
+  assert.equal(m.screen('t1'), 'screen of t1')
+  m.terminalAlive('t1')
+  m.screen('t1')
+  assert.deepEqual(calls, ['alive t1', 'screen t1'], 'second reads are memoised')
+  m.send('t1', 'hi', false)
+  m.screen('t1')
+  m.terminalAlive('t1')
+  assert.deepEqual(calls.slice(2), ['send t1 hi false', 'screen t1', 'alive t1'], 'typing forgets the terminal')
+  now = 1000
+  m.screen('t1')
+  assert.equal(calls.at(-1), 'screen t1', 'expired after the window')
+  assert.equal(typeof memoTerminals(fake).screen, 'function', 'defaults to the real clock')
 })
