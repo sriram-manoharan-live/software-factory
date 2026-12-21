@@ -126,7 +126,7 @@ export interface Question {
 export interface HistoryEntry {
   at: number
   stage: StageId | null
-  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input' | 'switch' | 'close'
+  event: 'start' | 'done' | 'fail' | 'retry' | 'answer' | 'needs-input' | 'switch' | 'close' | 'defer' | 'resume'
   model?: string
   provider?: string
   note?: string
@@ -172,6 +172,8 @@ export interface TicketRecord {
   conductorPid?: number
   /** When a stage that exhausted every agent may start over (retryUntilFixed). */
   retryAfter?: number | null
+  /** Parked by the memory guard since this time: the conductor waits until the supervisor resumes it. */
+  deferredAt?: number | null
   /** Automatic retries used per stage. */
   retries?: Partial<Record<StageId, number>>
   /** When the agent was first seen idle in its current idle spell (question debounce). */

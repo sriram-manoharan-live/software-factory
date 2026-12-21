@@ -359,6 +359,7 @@ function renderSupervisor(projectId) {
         el('button', { class: 'btn', on: { click: save } }, 'Save'),
         sup.running ? null : el('button', { class: 'btn primary', on: { click: async () => { await call('POST', '/api/supervisor/start', {}); toast('Supervisor started in Orca'); setTimeout(refresh, 3000) } } }, '▶ Start supervisor'))),
     s?.paused ? el('div', { class: 'callout' }, `Paused: ${s.pauseReason}${s.pauseUntil ? ` until ${fmtTime(s.pauseUntil)}` : ''}. Running stages finish; new stages and starts wait.`) : null,
+    s?.memory && (s.memory.level !== 'ok' || s.deferred?.length) ? el('div', { class: 'callout' }, `Memory ${s.memory.level}: ${s.memory.freePct}% free, swap ${s.memory.swapPct}% of RAM. New starts wait.${s.deferred?.length ? ` Parked until there is room: ${s.deferred.join(', ')}.` : ''}`) : null,
     el('div', { class: 'sup-grid' },
       el('div', {}, meter('Claude session', s?.usage?.sessionPct, sup.limits.sessionPausePct), meter('Claude weekly', s?.usage?.weeklyPct, sup.limits.weeklyPausePct),
         el('div', { class: 'muted', style: 'margin-top:8px' }, sup.cycle.strategy === 'spread' ? `Parallel tickets are spread across agents · limit ${sup.cycle.switchAtPct}% usage` : `Agent cycle for new tickets · now ${PROVIDER[sup.cycle.current] ?? sup.cycle.current} · moves on at ${sup.cycle.switchAtPct}% usage`),
