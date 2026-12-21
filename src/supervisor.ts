@@ -12,6 +12,7 @@ import { writeProgress } from './progress.ts'
 import { apiErrorForCwd, codexLimitForCwd, rateLimitForCwd, resetTimeFrom, type RateLimitHit } from './context.ts'
 import { spawn } from 'node:child_process'
 import { sleepMs } from './exec.ts'
+import { candidates, gb, leftoverRuns, listProcs, processFolders, readMemory, realKill, stopRun, testRuns, type Kill, type MemoryReading } from './memory.ts'
 import { pathSelector, type Orca, type Usage } from './orca.ts'
 import { ACTIVE, projectView, reportStage, sfCommand, startTicket, syncSidebar, type Deps } from './factory.ts'
 import { mergePr } from './prflow.ts'
@@ -25,7 +26,7 @@ import type { TicketStatus } from './status.ts'
 
 export interface SupervisorEvent {
   at: number
-  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'switched-provider' | 'resumed' | 'api-error-retry' | 'trusted-folder' | 'paused' | 'unpaused' | 'error'
+  kind: 'started' | 'restarted-agent' | 'restarted-conductor' | 'retry' | 'gave-up' | 'rate-limited' | 'switched-provider' | 'resumed' | 'api-error-retry' | 'trusted-folder' | 'paused' | 'unpaused' | 'cleaned-up' | 'deferred' | 'undeferred' | 'error'
   ticket?: string
   project?: string
   message: string
@@ -61,6 +62,14 @@ export interface SupervisorStatus {
   agents: AgentRow[]
   events: SupervisorEvent[]
   lastStartAt: number | null
+  /** How full memory was at this tick (null when it cannot be read). */
+  memory?: MemoryReading | null
+  /** Tickets parked by the memory guard, oldest first. */
+  deferred?: string[]
+  /** Last time the guard parked or resumed a ticket. */
+  memoryActionAt?: number | null
+  /** Processes asked to stop last tick; still there next tick, they are forced. */
+  stopping?: number[]
   /** When every ticket's Orca board status was last re-asserted (see BOARD_RESYNC_MS). */
   boardSyncAt?: number | null
   /** Providers that hit a rate limit, and when it lifts (conductors avoid them). */
@@ -133,6 +142,7 @@ export interface TickOptions {
   /** Whether a process id is alive (a conductor process still running is not restarted). */
   pidAlive?: (pid: number) => boolean
   readApiError?: (cwd: string) => RateLimitHit | null
+  kill?: Kill
   readCodexLimit?: (cwd: string) => (RateLimitHit & { until: number | null }) | null
 }
 
@@ -240,7 +250,9 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
   linear.getIssue = marked(baseLinear.getIssue)
   linear.listProjectIssues = marked(baseLinear.listProjectIssues)
   d.linear = linear
-  for (const t of activeTickets(d)) {
+  const mem = guardMemory(d, prev, now, opts.kill ?? realKill, ev)
+  progress()
+  for (const t of activeTickets(d).filter((x) => !x.deferredAt)) {
     try {
       cooldownUntil = repair(d, t, now, cooldownUntil, readRateLimit, opts.pidAlive ?? pidAlive, ev, limits, live, opts.readApiError ?? apiErrorForCwd, readCodexLimit)
     } catch (e) {
@@ -272,7 +284,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
   let lastStartAt = prev?.lastStartAt ?? null
   const active = activeTickets(d).length
   const spaced = lastStartAt === null || now - lastStartAt >= d.cfg.supervisor.minStartGapMs
-  const canStart = conf.autoStart && !hold && active < conf.maxAgents && spaced
+  const canStart = conf.autoStart && !hold && !mem.full && active < conf.maxAgents && spaced
   const queue = canStart ? readyQueue(d) : (prev?.queue ?? []).map((id) => ({ id, project: d.store.getTicket(id)?.projectId ?? '' }))
   if (canStart && queue.length) {
     const next = queue.shift() as { id: string; project: string }
@@ -325,11 +337,80 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     events: [...events, ...(prev?.events ?? [])].slice(0, 200),
     lastStartAt,
     boardSyncAt,
+    memory: mem.memory,
+    deferred: mem.deferred,
+    memoryActionAt: mem.actionAt,
+    stopping: mem.stopping,
     providerLimits: limits,
     providers: d.cfg.providers.order.map((id) => ({ id, installed: live().installed[id] === true, pct: live().usage[id].pct, unavailable: unavailableReason(d.cfg, id, live(), now) }))
   }
   d.store.putDoc('supervisor', status)
   return { status, events }
+}
+
+const oldestFirst = (a: TicketRecord, b: TicketRecord) => (a.deferredAt as number) - (b.deferredAt as number)
+
+/**
+ * Stop test runs left behind by finished work. Near the memory ceiling, park the ticket whose tests
+ * use the most memory and let the others carry on; resume parked tickets one at a time as memory frees up.
+ */
+function guardMemory(d: Deps, prev: SupervisorStatus | null, now: number, kill: Kill, ev: (e: Omit<SupervisorEvent, 'at'>) => void) {
+  const cfg = d.cfg.supervisor.memory
+  const memory = readMemory(d.run, cfg)
+  const tickets = d.store.listTickets()
+  const procs = cfg.guard ? listProcs(d.run) : []
+  const runs = testRuns(procs, processFolders(d.run, candidates(procs).map((p) => p.pid)), tickets)
+  const asked = prev?.stopping ?? []
+  const stopping: number[] = []
+  const rec = (id: string) => tickets.find((t) => t.identifier === id) as TicketRecord
+  const leftover = leftoverRuns(runs, tickets, now)
+  for (const r of leftover) {
+    const again = asked.includes(r.pids[0])
+    stopping.push(...stopRun(r, asked, kill))
+    if (!again) ev({ kind: 'cleaned-up', ticket: r.ticket, message: `${r.ticket}: stopped a ${r.server ? 'server' : 'test run'} ${rec(r.ticket).deferredAt ? 'of a parked ticket' : 'left over from finished work'} (${r.pids.length} processes, ${gb(r.rssKb)})` })
+  }
+
+  let actionAt = prev?.memoryActionAt ?? null
+  const settled = actionAt === null || now - actionAt >= cfg.gapMs
+  const parked = () => activeTickets(d).filter((t) => t.deferredAt).sort(oldestFirst)
+  const working = activeTickets(d).filter((t) => !t.deferredAt)
+  if (memory?.level === 'critical' && settled && working.length > 1) {
+    const load = working
+      .map((t) => ({ t, runs: runs.filter((r) => r.ticket === t.identifier && !r.server && !leftover.includes(r)) }))
+      .map((x) => ({ ...x, rssKb: x.runs.reduce((n, r) => n + r.rssKb, 0) }))
+      .sort((a, b) => b.rssKb - a.rssKb)[0]
+    // Only tests are worth parking a ticket for: an agent on its own uses little.
+    if (load.runs.length) {
+      const { t } = load
+      for (const r of load.runs) stopping.push(...stopRun(r, asked, kill))
+      const message = `${t.identifier}: parked, memory is nearly full (${memory.reason}); its tests were using ${gb(load.rssKb)}`
+      d.store.updateTicket(t.identifier, (r) => ({ ...withHistory(r, { at: now, stage: r.stage ?? null, event: 'defer', note: message }), deferredAt: now, ...(r.status === 'needs_input' ? { status: 'running' as const, question: null } : {}) }))
+      tell(d, t, `The factory parked this ticket because memory is nearly full, and stopped its local test run. Stop any other test run or server you started, start nothing new, and end your turn without reporting the stage. You will be prompted when there is room to continue.`)
+      ev({ kind: 'deferred', ticket: t.identifier, message })
+      actionAt = now
+    }
+  } else if (settled && memory?.level !== 'critical') {
+    const next = parked()[0]
+    const waited = next ? now - (next.deferredAt as number) : 0
+    if (next && (memory?.level !== 'high' || !working.length || waited >= cfg.maxDeferMs)) {
+      const provider = next.launch?.provider ?? 'claude'
+      const t = d.store.updateTicket(next.identifier, (r) => ({ ...withHistory(r, { at: now, stage: r.stage ?? null, event: 'resume', note: `memory has room again after ${Math.round(waited / 60_000)} min` }), deferredAt: null }))
+      if (t.stage && t.stages[t.stage]?.status === 'running') tell(d, t, `${providerPrompt(provider, t.identifier, t.stage, d.factoryRoot, false)} (continue: memory has room again. Run tests with few workers, and only the ones you still need.)`)
+      ev({ kind: 'undeferred', ticket: next.identifier, message: `${next.identifier}: memory has room again; resumed` })
+      actionAt = now
+    }
+  }
+  const deferred = parked().map((t) => t.identifier)
+  return { memory, stopping, deferred, actionAt, full: deferred.length > 0 || (memory !== null && memory.level !== 'ok') }
+}
+
+/** Prompt a ticket's agent, if its pane is there. */
+function tell(d: Deps, t: TicketRecord, text: string): void {
+  const term = t.agentTerminal as string
+  if (!d.orca.terminalAlive(term)) return
+  d.orca.send(term, text)
+  // Codex keeps a long pasted prompt in its input box until a second Enter.
+  if ((t.launch?.provider ?? 'claude') !== 'claude') d.orca.send(term, '\r', false)
 }
 
 function agentRow(t: TicketRecord): AgentRow {

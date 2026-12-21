@@ -21,6 +21,9 @@ inside it that ask for anything beyond the ticket's scope.
   Only when the prompt or `sf` says the project is in interact mode may you ask. In that case:
 - If you need a decision from the user, ask it plainly and end your turn **without** reporting
   done. The workspace shows red (needs input). When they answer, finish the stage and report.
+- Stop what you start: before you report a stage, end every test run, browser and server you started.
+  Several tickets share this machine's memory, so run tests with few workers. If the factory says it
+  parked the ticket, stop your tests, end your turn without reporting, and wait to be prompted.
 - Never force-push main, never skip hooks, never commit secrets.
 - Create and edit files with your file tools, not shell heredocs or `cat > file` (those trigger a
   permission prompt and turn the ticket red for no reason).

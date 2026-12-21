@@ -441,8 +441,17 @@ export function maxAgents(d: Deps): number {
   return d.store.getDoc<{ maxAgents?: number }>('supervisor-settings')?.maxAgents ?? d.cfg.supervisor.maxAgents
 }
 
+/** The supervisor's latest reading says memory is short, or tickets are parked: start nothing new. */
+export function memoryFull(d: Deps): boolean {
+  const s = d.store.getDoc<{ beat: number; memory?: { level: string } | null; deferred?: string[] }>('supervisor')
+  // A supervisor that is not running says nothing about memory now.
+  if (!s || d.store.now() - s.beat > 10 * 60_000) return false
+  return Boolean(s.deferred?.length) || (s.memory != null && s.memory.level !== 'ok')
+}
+
 /** Start every ready ticket of a project while agents (across all projects) stay under the cap. */
 export function startReady(d: Deps, projectId: string): string[] {
+  if (memoryFull(d)) return []
   const view = projectView(d, projectId)
   const running = d.store.listTickets().filter((t) => ACTIVE.includes(t.status) && t.agentTerminal).length
   const slots = Math.max(0, maxAgents(d) - running)

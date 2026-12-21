@@ -100,6 +100,20 @@ export interface FactoryConfig {
     rateLimitCooldownMs: number
     /** Hold a macOS idle-sleep assertion (caffeinate -i) while agents are active. */
     keepAwake: boolean
+    /** Memory guard (macOS): hold new starts when memory is high, park the heaviest ticket near the ceiling. */
+    memory: {
+      guard: boolean
+      /** Free memory at or under these percentages counts as high / critical. */
+      highFreePct: number
+      criticalFreePct: number
+      /** Swap in use, as a percentage of RAM, at or over these counts as high / critical. */
+      highSwapPct: number
+      criticalSwapPct: number
+      /** Time for memory to settle between parking or resuming tickets. */
+      gapMs: number
+      /** A parked ticket is tried again after this long unless memory is still critical (swap drains slowly). */
+      maxDeferMs: number
+    }
   }
   /** Project scoping (research before planning): the most capable model at high effort. */
   scoping: { enabled: boolean; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
@@ -188,7 +202,8 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       sessionPausePct: 95,
       weeklyPausePct: 95,
       rateLimitCooldownMs: 15 * 60_000,
-      keepAwake: true
+      keepAwake: true,
+      memory: { guard: true, highFreePct: 20, criticalFreePct: 8, highSwapPct: 30, criticalSwapPct: 45, gapMs: 120_000, maxDeferMs: 30 * 60_000 }
     },
     scoping: { enabled: true, model: 'claude-opus-5-5', effort: 'high' },
     providers: {
@@ -238,6 +253,8 @@ export function validateConfig(cfg: FactoryConfig): void {
   }
   if (cfg.agent.autoCompactPct < 10 || cfg.agent.autoCompactPct > 95) problems.push('agent.autoCompactPct must be 10..95')
   if (!Number.isInteger(cfg.supervisor.maxAgents) || cfg.supervisor.maxAgents < 1) problems.push('supervisor.maxAgents must be a positive integer')
+  const m = cfg.supervisor.memory
+  if (m.criticalFreePct >= m.highFreePct || m.criticalSwapPct <= m.highSwapPct) problems.push('supervisor.memory critical limits must be stricter than the high ones')
   if (!['ask', 'bypass', undefined].includes(cfg.providers.codex.approvals)) problems.push('providers.codex.approvals must be ask or bypass')
   if (!['auto', 'codex', 'claude'].includes(cfg.review.adversary)) problems.push('review.adversary must be auto, codex or claude')
   if (!['cycle', 'spread'].includes(cfg.providers.strategy)) problems.push('providers.strategy must be cycle or spread')

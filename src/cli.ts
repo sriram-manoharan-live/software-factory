@@ -554,6 +554,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         if (!s) return print('supervisor has not run yet (sf supervisor start)'), 0
         print(`beat ${new Date(s.beat).toISOString()} · agents ${s.active}/${s.maxAgents} · queue ${s.queue.join(', ') || 'empty'}${s.paused ? ` · PAUSED: ${s.pauseReason}` : ''}`)
         if (s.usage) print(`usage: session ${s.usage.sessionPct ?? '?'}% · weekly ${s.usage.weeklyPct ?? '?'}%`)
+        if (s.memory) print(`memory: ${s.memory.level} · ${s.memory.freePct}% free · swap ${s.memory.swapPct}% of RAM${s.deferred?.length ? ` · parked: ${s.deferred.join(', ')}` : ''}`)
         for (const a of s.agents) print(`  ${a.id.padEnd(9)} ${a.status.padEnd(11)} ${(a.stageLabel ?? '-').padEnd(18)} ${a.model ?? '-'}${a.retries ? ` · ${a.retries} retries` : ''}`)
         for (const e of s.events.slice(0, 10)) print(`  ${new Date(e.at).toISOString().slice(11, 19)} ${e.kind} ${e.message}`)
         return 0

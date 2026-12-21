@@ -165,6 +165,14 @@ Action Center shows it on every project page, where you can change the agent cap
 - **Repairs:** restarts a dead agent pane (the conversation continues), re-runs a stalled, exited
   or closed conductor, and retries a failed stage with its failure note (`maxRetries`, default 2)
   before handing it to a person. Only one conductor can run per ticket.
+- **Memory guard (macOS):** every tick reads memory pressure, free memory and swap (`supervisor.memory`).
+  Tests left running by an earlier stage are stopped, and so are the tests and servers of a finished
+  ticket. When memory is *high*, nothing new starts. When it is *critical*, the ticket whose tests use the
+  most memory is parked: its tests are stopped, its agent is told to wait, and the other tickets carry on.
+  Parked tickets resume one at a time, oldest first, when memory is back to normal (or after
+  `maxDeferMs` unless it is still critical). At least one ticket always keeps working. Agents, shells and
+  anything outside the tickets' workspaces are never touched. `sf supervisor status` shows memory and
+  parked tickets.
 
 ## Review gates
 

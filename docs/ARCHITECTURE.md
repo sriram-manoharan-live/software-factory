@@ -263,7 +263,8 @@ stateDiagram-v2
 ```mermaid
 flowchart TB
   T([every supervisor.tickMs]) --> U["Read usage from Orca<br/>session % · weekly %"]
-  U --> R{"For each active ticket"}
+  U --> M["Memory guard: stop leftover tests,<br/>park the heaviest ticket if critical,<br/>resume parked ones when there is room"]
+  M --> R{"For each active ticket<br/>(not parked)"}
   R --> D1{"Agent pane alive?"}
   D1 -- no --> F1["sf start --force<br/>(conversation continues)"]
   D1 -- yes --> D2{"Conductor beating<br/>and running?"}
@@ -276,7 +277,7 @@ flowchart TB
   D4 -- exhausted --> F6["gave-up event → needs a person"]
   R --> H{"Paused?<br/>usage ≥ 95 % or cooldown"}
   H -- yes --> P["status.paused = true<br/>conductors hold new stages"]
-  H -- no --> Q{"Free slot (maxAgents)<br/>and start gap elapsed?"}
+  H -- no --> Q{"Free slot (maxAgents),<br/>memory ok and start gap elapsed?"}
   Q -- yes --> S["Running projects: current stage's ready tickets<br/>start one · advance stage · finish run"]
   P & S & Q --> W[("Write state/supervisor.json<br/>agents · queue · usage · events")]
   W --> AC["Action Center panel"]

@@ -156,7 +156,7 @@ export function submitPrompt(d: Deps, term: string, text: string, sleep: (ms: nu
 export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions = {}): string | null {
   const sleep = opts.sleep ?? sleepMs
   const rec = d.store.getTicket(identifier)
-  if (!rec?.agentTerminal || !rec.worktreeSelector || rec.pendingPrompt || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
+  if (!rec?.agentTerminal || !rec.worktreeSelector || rec.pendingPrompt || rec.deferredAt || !rec.stage || rec.stages[rec.stage]?.status !== 'running' || rec.stageDoneThisTurn) return null
   const term = rec.agentTerminal
   // Still busy with the stage (or a prompt is pending): nothing was interrupted.
   const live = d.orca.agentState(rec.worktreeSelector, term)
@@ -205,6 +205,8 @@ export function conductTick(base: Deps, identifier: string, turnSeen: boolean, o
   const waitMs = opts.waitMs ?? 90_000
   let rec = d.store.getTicket(identifier)
   if (!rec?.agentTerminal || !rec.worktreeSelector) throw new Error(`${identifier} has no agent terminal; start it with \`sf start ${identifier}\``)
+  // Parked by the memory guard: keep beating, start nothing and answer nothing until it is resumed.
+  if (rec.deferredAt) return { rec: d.store.updateTicket(identifier, (t) => ({ ...t, conductorBeat: d.store.now() })), actions: [], finished: false, turnSeen, held: true, heldBy: 'memory nearly full' }
   const term = rec.agentTerminal
   const agent = d.orca.agentState(rec.worktreeSelector, term)
   if (!agent && !rec.stage && !agentReady(d, term)) return { rec, actions: [], finished: false, turnSeen }
