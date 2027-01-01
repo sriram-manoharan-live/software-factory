@@ -8,7 +8,8 @@ import { LEAN_SKIP, type FactoryConfig, type StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import { bootstrapRepo, slugify } from './github.ts'
 import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
-import type { Linear, LinearIssue, LinearProject } from './linear.ts'
+import type { LinearIssue, LinearProject } from './linear.ts'
+import type { Tracker } from './tracker.ts'
 import { pathSelector, type Orca } from './orca.ts'
 import { contextPct, firstStage, STAGES, stageDef } from './pipeline.ts'
 import { providerPrompt } from './providers.ts'
@@ -19,7 +20,8 @@ export interface Deps {
   cfg: FactoryConfig
   run: Runner
   store: Store
-  linear: Linear
+  /** The ticket tracker (GitHub Issues by default; the field keeps its old name). */
+  linear: Tracker
   orca: Orca
   /** Absolute path of this factory checkout (for skills and the sf binary). */
   factoryRoot: string

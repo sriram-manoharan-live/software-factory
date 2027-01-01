@@ -2,6 +2,9 @@
 import { pinAgent, setAgentSettings } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
 import { promptTable } from './prompts.ts'
+import { GitHubIssues } from './github-issues.ts'
+import { Linear } from './linear.ts'
+import { migrateToGitHub } from './migrate.ts'
 import { answerDesign, askDesign, askLevelByName, parseOptions, setAskLevel } from './design.ts'
 import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -105,7 +108,9 @@ Tickets
   sf heal logs <id>                 Print the project's log files
   sf heal done <id> [ID...] [--note <text>]   Called by the planner: the fix tickets it created (none = nothing to fix)
   sf heal purge <id>                Delete the project's logs
-  sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
+  sf issue <ID> [--json]            Show a ticket with its comments and blockers (what agents read)
+  sf tracker migrate [--dry-run]    Copy every project and ticket from Linear into GitHub Issues (nothing is deleted)
+  sf qa-report <ID> <report.json>   Post QA results to the ticket
   sf close <ID>                     Remove a done ticket's workspace
   sf status [<ID>]                  Ticket status
   sf model <stage> [--ticket <ID>]  Model the pipeline uses for a stage
@@ -397,6 +402,23 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       const r = reportStage(d, id, stage, outcome, typeof flags.note === 'string' ? flags.note : undefined, typeof flags.pr === 'string' ? flags.pr : undefined)
       print(`${id} ${stage} ${outcome} (status ${r.status})`)
       return 0
+    }
+
+    case 'issue': {
+      const s = d.linear.show(need(sub, 'ticket id'))
+      if (json) return print(s), 0
+      print(`${s.issue.identifier} ${s.issue.title} [${s.issue.stateName}]\n${s.issue.url}\nblocked by: ${s.relations.map((r) => r.related).join(', ') || 'nothing'}\n\n${s.issue.description ?? ''}`)
+      for (const c of s.comments) print(`\n--- ${c.author} ${c.at}\n${c.body}`)
+      return 0
+    }
+
+    case 'tracker': {
+      if (sub !== 'migrate') throw new Error('usage: sf tracker migrate [--dry-run]')
+      const target = new GitHubIssues(d.cfg, d.run)
+      const r = await migrateToGitHub(d, new Linear(d.cfg, d.run), target, { dryRun: flags['dry-run'] === true, log: io.err, sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) })
+      print(json ? r : `${flags['dry-run'] === true ? 'would create' : 'created'} ${r.created.length}, already there ${r.skipped.length}, blocked-by links ${r.relations}, reserved numbers ${r.padded}, failed ${r.failed.length}`)
+      for (const f of r.failed) print(`failed ${f.id}: ${f.error}`)
+      return r.failed.length ? 1 : 0
     }
 
     case 'prompts': {

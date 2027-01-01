@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
 import type { FactoryConfig } from './config.ts'
 import { runJson, type Runner } from './exec.ts'
+import type { IssueComment, Tracker } from './tracker.ts'
 
 export interface LinearProject {
   id: string
@@ -77,7 +78,7 @@ export function toIssue(r: RawIssue): LinearIssue {
   }
 }
 
-export class Linear {
+export class Linear implements Tracker {
   readonly cfg: FactoryConfig
   readonly run: Runner
   readonly fetcher: Fetcher
@@ -354,5 +355,11 @@ export class Linear {
 
   attach(identifier: string, url: string, title: string): void {
     this.orca(['attach', identifier, '--url', url, '--title', title])
+  }
+
+  show(identifier: string): { issue: LinearIssue; comments: IssueComment[]; relations: Relation[] } {
+    const full = this.orca<{ issue: RawIssue & { comments?: { user?: { name?: string }; createdAt?: string; body?: string }[] } }>(['issue', identifier, '--full'])
+    const comments = (full.issue.comments ?? []).map((c) => ({ author: c.user?.name ?? 'unknown', at: c.createdAt ?? '', body: c.body ?? '' }))
+    return { issue: toIssue(full.issue), comments, relations: this.relations(identifier) }
   }
 }
