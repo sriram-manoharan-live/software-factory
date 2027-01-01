@@ -299,8 +299,68 @@ test('CLI: sf issue and sf tracker migrate', async () => {
   const run = (...a: string[]) => runCli(a, d, io, { spawn: () => 0 } as never)
   await run('issue', 'SRI-1')
   assert.match(out.join('\n'), /SRI-1 One \[Todo\]/)
+  d.world.addIssue('SRI-3', 'Three', { blockedBy: ['SRI-1'] })
+  await run('issue', 'SRI-3')
+  assert.match(out.at(-1)!, /blocked by: SRI-1/)
   out.length = 0
   await run('issue', 'SRI-1', '--json')
   assert.equal(JSON.parse(out[0]).issue.identifier, 'SRI-1')
   await assert.rejects(run('tracker'), /usage: sf tracker migrate/)
+  out.length = 0
+  await run('issue', 'create', '--title', 'New', '--body', 'b', '--project', 'p1', '--estimate', '2', '--labels', 'bug,x')
+  assert.match(out[0], /^SRI-\d+ /)
+  out.length = 0
+  await run('issue', 'create', '--title', 'Bare', '--json')
+  assert.equal(JSON.parse(out[0]).title, 'Bare')
+  await assert.rejects(run('issue', 'create'), /missing --title/)
+})
+
+test('Linear.show reads comments (with gaps), and Linear workspaces link to the Linear issue', () => {
+  const d = makeDeps()
+  const issue = { id: 'i', identifier: 'SRI-1', title: 'T', url: 'u', state: { name: 'Todo', type: 'unstarted' }, estimate: null, labels: [], project: null, comments: [{ user: { name: 'Al' }, createdAt: 't', body: 'hi' }, {}] }
+  const runner: Runner = (_c, args) => ({ code: 0, stdout: JSON.stringify({ ok: true, result: args.includes('--relations') ? { relations: [] } : { issue } }), stderr: '' })
+  const shown = new Linear(d.cfg, runner).show('SRI-1')
+  assert.deepEqual(shown.comments, [{ author: 'Al', at: 't', body: 'hi' }, { author: 'unknown', at: '', body: '' }])
+  const bare = new Linear(d.cfg, (_c, args) => ({ code: 0, stdout: JSON.stringify({ ok: true, result: args.includes('--relations') ? { relations: [] } : { issue: { ...issue, comments: undefined } } }), stderr: '' }))
+  assert.deepEqual(bare.show('SRI-1').comments, [])
+})
+
+test('with the Linear tracker, workspaces are linked to the Linear issue', async () => {
+  const { bootstrapProject, markPlanned, startTicket } = await import('../src/factory.ts')
+  const d = makeDeps()
+  d.cfg.tracker.kind = 'linear'
+  d.world.wtRoot = join(tmpdir(), 'sf-wt-linear')
+  d.world.projects.push({ id: 'p1', name: 'Demo App', url: 'u', description: 'd', state: 'started' })
+  d.world.addIssue('SRI-1', 'One', { project: { id: 'p1' } })
+  bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
+  markPlanned(d, 'p1')
+  startTicket(d, 'SRI-1')
+  assert.equal(d.world.calls.some((c) => c.args.includes('--linear-issue')), true)
+})
+
+test('CLI: sf tracker migrate (dry run, then for real) into a fake GitHub', async () => {
+  const d = makeDeps()
+  d.world.projects.push({ id: 'p1', name: 'Demo', url: 'u', description: '', state: 'started' })
+  d.world.addIssue('SRI-1', 'One', { project: { id: 'p1' } })
+  const { bootstrapProject } = await import('../src/factory.ts')
+  bootstrapProject(d, { id: 'p1', name: 'Demo', statusType: 'started' }, { launchPlanner: false })
+  const out: string[] = []
+  const io = { env: {}, out: (s: string) => out.push(s), err: (s: string) => out.push(s) }
+  const { gh, t } = make()
+  const naps: number[] = []
+  const run = (...a: string[]) => runCli(a, d, io, { spawn: () => 0, target: t, sleep: (ms: number) => naps.push(ms) } as never)
+  assert.equal(await runCli(['tracker', 'migrate', '--dry-run'], d, io, { spawn: () => 0, target: t } as never), 0)
+  assert.equal(await run('tracker', 'migrate', '--dry-run'), 0)
+  assert.match(out.at(-1)!, /would create 1,/)
+  assert.equal(gh.issues.length, 0)
+  assert.equal(await run('tracker', 'migrate'), 0)
+  assert.match(out.at(-1)!, /^created 1, already there 0/)
+  assert.equal(naps.length > 0, true)
+  out.length = 0
+  await run('tracker', 'migrate', '--json')
+  assert.equal(JSON.parse(out.at(-1)!).skipped.length, 1)
+  gh.failTitle = 'Two'
+  d.world.addIssue('SRI-2', 'Two', { project: { id: 'p1' } })
+  assert.equal(await run('tracker', 'migrate'), 1)
+  assert.match(out.join('\n'), /failed SRI-2: /)
 })

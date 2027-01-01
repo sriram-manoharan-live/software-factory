@@ -57,7 +57,7 @@ export function openPr(d: Deps, identifier: string): OpenedPr {
   const open = existing.code === 0 ? (JSON.parse(existing.stdout) as { url: string; number: number; state: string }) : null
   if (open && open.state === 'OPEN') url = open.url
   else {
-    const body = [`Linear: ${rec.url ?? identifier}`, '', `Opened by the Software Factory for ${identifier}. It is merged into \`${base}\` automatically once the pipeline (reviews, PR comments, QA) passes.`].join('\n')
+    const body = [`Ticket: ${rec.url ?? identifier}`, '', `Opened by the Software Factory for ${identifier}. It is merged into \`${base}\` automatically once the pipeline (reviews, PR comments, QA) passes.`].join('\n')
     url = must(d.run, 'gh', ['pr', 'create', '-R', repo, '--base', base, '--head', branch, '--title', `${identifier}: ${rec.title}`, '--body-file', '-'], { input: body }).trim().split('\n').pop() as string
     created = true
   }
@@ -109,7 +109,7 @@ export function mergePr(d: Deps, identifier: string, sleep: (ms: number) => void
   try {
     d.linear.comment(identifier, `✅ Merged into \`${d.cfg.github.baseBranch}\` by the Software Factory: ${rec.prUrl} (squash, branch deleted). Pipeline: ${Object.entries(rec.stages).filter(([, v]) => v?.status === 'done').map(([k]) => k).join(' → ')}.`)
   } catch {
-    // The PR is merged; the Linear note is best effort (e.g. Linear's hourly API limit).
+    // The PR is merged; the ticket note is best effort (e.g. an API rate limit).
   }
   return { url: rec.prUrl as string, already: false }
 }

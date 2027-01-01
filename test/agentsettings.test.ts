@@ -9,7 +9,7 @@ import { runCli } from '../src/cli.ts'
 import { conductTick } from '../src/conductor.ts'
 import { bootstrapProject, startTicket } from '../src/factory.ts'
 import { spreadProvider, type ProviderState } from '../src/providers.ts'
-import { api, linearUrl, ViewCache } from '../src/server.ts'
+import { api, trackerUrl, ViewCache } from '../src/server.ts'
 import { makeDeps, tmp } from './fake.ts'
 
 const state = (extra: Partial<ProviderState> = {}): ProviderState => ({ installed: { claude: true, codex: true, cursor: true }, usage: { claude: { pct: 1, resetsAt: null }, codex: { pct: 1, resetsAt: null }, cursor: { pct: null, resetsAt: null } }, limitedUntil: {}, ...extra })
@@ -75,10 +75,10 @@ test('API and CLI: read and change agent settings; project Linear link', async (
   assert.deepEqual((api(d, cache, 'POST', '/api/tickets/SRI-1/agent', { agent: 'codex' }).body as { pins: object }).pins, { 'SRI-1': 'codex' })
   assert.deepEqual((api(d, cache, 'POST', '/api/tickets/SRI-1/agent', { agent: '' }).body as { pins: object }).pins, {})
 
-  assert.equal(linearUrl({ url: 'https://l/p' }, []), 'https://l/p')
-  assert.equal(linearUrl({ summaryTicket: 'SRI-9' }, [{}, { url: 'https://l/w/issue/SRI-1/a' }]), 'https://l/w/issue/SRI-9')
-  assert.equal(linearUrl({ summaryTicket: 'SRI-9' }, []), null)
-  assert.equal(linearUrl({}, [{ url: 'https://l/w/issue/SRI-1' }]), null)
+  assert.equal(trackerUrl({ url: 'https://l/p' }, []), 'https://l/p')
+  assert.equal(trackerUrl({ summaryTicket: 'SRI-9' }, [{}, { url: 'https://l/w/issue/SRI-1/a' }]), 'https://l/w/issue/SRI-9')
+  assert.equal(trackerUrl({ summaryTicket: 'SRI-9' }, []), null)
+  assert.equal(trackerUrl({}, [{ url: 'https://l/w/issue/SRI-1' }]), null)
 
   const out: string[] = []
   const io = { out: (s: string) => out.push(s), err: (s: string) => out.push(s), env: {} }

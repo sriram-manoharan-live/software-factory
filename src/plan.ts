@@ -1,5 +1,5 @@
 // A project plan (written by the planning agent as JSON) and its deterministic application
-// to Linear: one issue per ticket, then blocked-by relations. Re-applying is idempotent.
+// to the tracker: one issue per ticket, then blocked-by relations. Re-applying is idempotent.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildGraph, findCycle } from './graph.ts'
@@ -25,7 +25,7 @@ export interface Plan {
   replaces?: Record<string, string>
 }
 
-/** An existing Linear ticket, which a replan may depend on or cancel. */
+/** An existing ticket, which a replan may depend on or cancel. */
 export const IDENTIFIER = /^[A-Z][A-Z0-9]*-\d+$/
 
 export function validatePlan(raw: unknown): Plan {
@@ -82,7 +82,7 @@ export interface PlanSink {
 
 export interface AppliedPlan {
   projectId: string
-  keys: Record<string, string> // plan key -> Linear identifier
+  keys: Record<string, string> // plan key -> ticket identifier
   relations: string[] // "SRI-3<-SRI-2" (blocked <- blocker) already added
   canceled?: string[]
 }
@@ -103,7 +103,7 @@ export function applyPlan(plan: Plan, sink: PlanSink, checkpointDir: string): Ap
     const issue = sink.createIssue({
       title: t.title,
       body: ticketBody(t, t.dependsOn.map(ref)),
-      // `local-` projects exist only in the factory: the issue is created without a Linear project.
+      // `local-` projects exist only in the factory: the issue is created without a tracker project.
       project: plan.projectId.startsWith('local-') ? undefined : plan.projectId,
       estimate: t.estimate ?? null,
       labels: t.labels

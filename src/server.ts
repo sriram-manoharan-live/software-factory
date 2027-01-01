@@ -30,8 +30,8 @@ export interface ApiResponse {
   body: unknown
 }
 
-/** A project's page in Linear; a factory-only project links to its summary ticket instead. */
-export function linearUrl(p: { url?: string; summaryTicket?: string }, tickets: { url?: string }[]): string | null {
+/** A project's page in the tracker; a factory-only project links to its summary ticket instead. */
+export function trackerUrl(p: { url?: string; summaryTicket?: string }, tickets: { url?: string }[]): string | null {
   if (p.url) return p.url
   const any = tickets.find((t) => t.url?.includes('/issue/'))?.url
   return any && p.summaryTicket ? any.replace(/\/issue\/.*$/, `/issue/${p.summaryTicket}`) : null
@@ -75,7 +75,7 @@ export function api(base: Deps, cache: ViewCache, method: string, path: string, 
       status: 200,
       body: d.store.listProjects().map((p) => {
         const tickets = d.store.listTickets(p.id)
-        return { ...p, linearUrl: linearUrl(p, tickets), active: tickets.filter((t) => ['running', 'needs_input', 'failed'].includes(t.status)).length, needsInput: tickets.filter((t) => t.status === 'needs_input').length, done: tickets.filter((t) => t.status === 'done' || t.status === 'closed').length }
+        return { ...p, trackerUrl: trackerUrl(p, tickets), active: tickets.filter((t) => ['running', 'needs_input', 'failed'].includes(t.status)).length, needsInput: tickets.filter((t) => t.status === 'needs_input').length, done: tickets.filter((t) => t.status === 'done' || t.status === 'closed').length }
       })
     }
   }
@@ -195,7 +195,7 @@ export function createActionCenter(d: Deps, webRoot: string, cache = new ViewCac
       if (url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && !allowedMutation(req)) return send(res, 403, 'application/json', JSON.stringify({ error: 'cross-origin or non-JSON request refused' }))
         const body = req.method === 'POST' ? await readBody(req) : {}
-        // Pages show what is known now; actions read Linear afresh.
+        // Pages show what is known now; actions read the tracker afresh.
         d.linear.staleOk = req.method === 'GET'
         const r = api(d, cache, req.method as string, url.pathname, body)
         return send(res, r.status, 'application/json', JSON.stringify(r.body))

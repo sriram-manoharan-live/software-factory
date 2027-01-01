@@ -131,7 +131,10 @@ test('cli: every verb end to end against the fake world', async () => {
   const last = () => out.at(-1)!
 
   // init + config
-  await assert.rejects(run('init', '--team', 'SRI'), /missing --workspace/)
+  await assert.rejects(run('init', '--team', 'SRI'), /missing --owner/)
+  assert.equal(await run('init', '--owner', 'octo', '--repo', 'octo/tix'), 0)
+  assert.deepEqual(JSON.parse(readFileSync(join(d.cfg.home, 'config.json'), 'utf8')).tracker, { kind: 'github', repo: 'octo/tix' })
+  await assert.rejects(run('init', '--workspace', 'ws1'), /missing --team/)
   assert.equal(await run('init', '--workspace', 'ws1', '--team', 'SRI', '--owner', 'octo'), 0)
   const cfgFile = join(d.cfg.home, 'config.json')
   assert.deepEqual(JSON.parse(readFileSync(cfgFile, 'utf8')).github, { owner: 'octo' })
@@ -196,12 +199,12 @@ test('cli: every verb end to end against the fake world', async () => {
   assert.ok(out.slice(-4).some((l) => l.includes(`${two} Two  ← ${one}`)))
   // later, a real Linear project exists: link moves tickets and the project record
   await run('project', 'link', 'local-meta', 'lin-123')
-  assert.equal(last(), 'linked Meta → Linear project lin-123')
+  assert.equal(last(), 'linked Meta → project lin-123')
   assert.deepEqual(w.issues[one].project, { id: 'lin-123' })
   assert.equal(d.store.getTicket(one)!.projectId, 'lin-123')
   assert.equal(d.store.getProject('lin-123')!.phase, 'planned')
   await assert.rejects(run('project', 'link', 'local-none', 'x'), /unknown project/)
-  await assert.rejects(run('project', 'link', 'p1', 'x'), /already a Linear project/)
+  await assert.rejects(run('project', 'link', 'p1', 'x'), /already a tracker project/)
   await assert.rejects(run('plan', 'frob', planFile), /unknown: sf plan frob/)
   await assert.rejects(run('plan', 'apply'), /missing plan.json/)
 
@@ -311,13 +314,13 @@ test('cli: project create with an API key', async () => {
   const out: string[] = []
   const io = { out: (s: string) => out.push(s), err: () => {}, env: {} }
   await runCli(['project', 'create', 'Software', 'Factory', '--description', 'meta'], d, io, noListen)
-  assert.equal(out.at(-1), 'created Linear project Software Factory (np) https://l/np')
+  assert.equal(out.at(-1), 'created project Software Factory (np) https://l/np')
   await runCli(['project', 'create', 'Bare', '--json'], d, io, noListen)
   assert.match(out.at(-1)!, /"id": "np"/)
   const noUrl = makeDeps({ fetcher: graphqlFetcher({ 'teams {': { teams: { nodes: [{ id: 't', key: 'SRI' }] } }, projectStatuses: { projectStatuses: { nodes: [] } }, projectCreate: { projectCreate: { success: true, project: { id: 'z', name: 'Z', status: null } } } }) })
   writeFileSync(noUrl.cfg.linear.apiKeyFile, 'k')
   await runCli(['project', 'create', 'Z'], noUrl, io, noListen)
-  assert.equal(out.at(-1), 'created Linear project Z (z) ')
+  assert.equal(out.at(-1), 'created project Z (z) ')
 })
 
 test('install links skills and writes the sf wrapper, refusing foreign dirs', async () => {

@@ -237,7 +237,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
     const doc = d.store.getDoc<SupervisorStatus>('supervisor')
     if (doc) d.store.putDoc('supervisor', { ...doc, progressAt: clock() })
   }
-  // Building the ready queue reads every ticket (and its relations) from Linear, seconds each:
+  // Building the ready queue reads every ticket (and its relations) from the tracker, seconds each:
   // each read counts as progress too.
   const baseLinear = d.linear
   const linear = Object.create(baseLinear) as typeof baseLinear
@@ -280,7 +280,7 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
   if (!hold && prev?.paused) ev({ kind: 'unpaused', message: 'usage back under limits' })
 
   // Fill free slots, one start per tick and spaced out, so agents do not burst the API. Building
-  // the queue reads Linear, so it is only rebuilt when a start is actually possible.
+  // the queue reads the tracker, so it is only rebuilt when a start is actually possible.
   let lastStartAt = prev?.lastStartAt ?? null
   const active = activeTickets(d).length
   const spaced = lastStartAt === null || now - lastStartAt >= d.cfg.supervisor.minStartGapMs
@@ -439,7 +439,7 @@ export function readyQueue(d: Deps): { id: string; project: string }[] {
     try {
       for (const id of advance(d, projectView(d, p.id))) out.push({ id, project: p.id })
     } catch {
-      // a project Linear cannot list right now is skipped this tick
+      // a project the tracker cannot list right now is skipped this tick
     }
   }
   return out

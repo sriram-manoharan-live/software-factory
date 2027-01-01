@@ -75,7 +75,7 @@ function renderLegend() {
 async function loadProjects() {
   state.projects = await call('GET', '/api/projects')
   const list = $('#project-list')
-  if (!state.projects.length) return list.replaceChildren(el('li', { class: 'muted' }, 'No projects yet. Start one in Linear.'))
+  if (!state.projects.length) return list.replaceChildren(el('li', { class: 'muted' }, 'No projects yet. Start one: open a project issue in the tickets repo and add the sf:started label.'))
   list.replaceChildren(
     ...state.projects.map((p) =>
       el('li', {}, el('button', { 'aria-current': p.id === state.current, on: { click: () => openProject(p.id) } },
@@ -99,7 +99,7 @@ async function openProject(id, route = {}) {
 }
 
 async function refresh() {
-  // A project view can take seconds to build (Linear calls); never stack refreshes on top of one.
+  // A project view can take seconds to build (tracker calls); never stack refreshes on top of one.
   // Asked while one is under way (a click, a page change): run once more when it finishes.
   if (state.loading) return void (state.again = true)
   state.loading = true
@@ -136,7 +136,7 @@ function renderProject() {
     el('div', {}, el('h1', {}, p.name),
       el('div', { class: 'muted' }, ...[
         p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, p.repo) : 'no repo yet',
-        linearLink(p),
+        trackerLink(p),
         `${v.levels.length} stage${v.levels.length === 1 ? '' : 's'} · ${v.tickets.length} ticket${v.tickets.length === 1 ? '' : 's'}`
       ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
@@ -229,7 +229,7 @@ function qaControls(p) {
     refresh()
     loadProjects()
   }
-  const results = qa?.ticket ? linearLink({ id: p.id }) : null
+  const results = qa?.ticket ? trackerLink({ id: p.id }) : null
   return [badge, results ? el('span', { class: 'muted' }, 'results on the ', results) : null, el('button', { class: `btn${run.state === 'done' && qa?.state !== 'running' ? ' primary' : ''}`, disabled: qa?.state === 'running', on: { click: start } }, qa ? '🧪 Test entire project again' : '🧪 Test entire project')].filter(Boolean)
 }
 
@@ -468,7 +468,7 @@ function renderDrawer(id, repaint = true) {
   redraw($('.shell'), () => d.replaceChildren(
     el('div', { class: 'row', style: 'justify-content:space-between;margin:0' }, el('span', { class: 'dot', style: `--c:${t.color}` }, STATUS[t.status]), el('button', { class: 'btn', on: { click: () => { state.selected = null; d.hidden = true; renderProject() } } }, 'Close')),
     el('h3', {}, t.id), el('div', {}, t.title),
-    el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'Linear'), t.prUrl ? ' · ' : '', t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : '', ` · ${t.linearState}`),
+    el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'Issue'), t.prUrl ? ' · ' : '', t.prUrl ? el('a', { href: t.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : '', ` · ${t.linearState}`),
     el('div', { class: 'muted', style: 'margin-top:8px' }, `Blocked by: ${t.blockedBy.join(', ') || 'nothing'} · Blocks: ${t.blocks.join(', ') || 'nothing'}`),
     t.hasTerminal ? el('div', { style: 'margin-top:6px' }, el('span', { class: 'pill' }, agentLabel(t.provider, t.model)), el('span', { class: 'muted' }, ` ${t.agentState ?? 'starting'}${t.retries ? ` · ${t.retries} automatic retries` : ''}`)) : null,
     el('div', { class: 'muted', style: 'margin-top:4px' }, el('a', { href: linkFor(state.current, 'ticket', t.id), on: { click: (e) => { e.preventDefault(); copyLink(linkFor(state.current, 'ticket', t.id)) } } }, '🔗 Copy link to this ticket')),
@@ -499,9 +499,9 @@ function renderDrawer(id, repaint = true) {
   if (repaint) renderProject()
 }
 
-function linearLink(p) {
-  const url = p.url ?? state.projects.find((x) => x.id === p.id)?.linearUrl
-  return url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, p.url ? 'Linear project' : 'Linear summary ticket') : null
+function trackerLink(p) {
+  const url = p.url ?? state.projects.find((x) => x.id === p.id)?.trackerUrl
+  return url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, p.url ? 'Project issue' : 'Summary issue') : null
 }
 
 function markTab() {
@@ -620,7 +620,7 @@ function projectCard(v, agents) {
     el('div', { class: 'sup-head' },
       el('div', {}, el('h2', {}, el('a', { href: `#${p.id}` }, p.name)),
         el('div', { class: 'muted links' }, ...[
-          linearLink(p),
+          trackerLink(p),
           p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, 'GitHub') : null,
           el('a', { href: `#${p.id}` }, 'Action Center')
         ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
@@ -636,7 +636,7 @@ function projectCard(v, agents) {
       el('tbody', {}, ...rows.map((t) => ticketRow(p, t, agents))))))
 }
 
-/** Reading a project from Linear can take a while, so each card fills in as its view arrives. */
+/** Reading a project's issues can take a while, so each card fills in as its view arrives. */
 async function loadViews(projects) {
   if (state.viewsLoading) return
   state.viewsLoading = true
@@ -667,7 +667,7 @@ function drawHome() {
   const running = [...projects].sort((a, b) => (b.run?.state === 'running') - (a.run?.state === 'running'))
   const cards = running.map((p) => {
     const v = state.views.get(p.id)
-    if (!v) return el('section', { class: 'sup card-project' }, el('h2', {}, p.name), el('div', { class: 'muted' }, 'Loading tickets from Linear…'))
+    if (!v) return el('section', { class: 'sup card-project' }, el('h2', {}, p.name), el('div', { class: 'muted' }, 'Loading tickets…'))
     return v.error ? el('section', { class: 'sup' }, `${p.name}: ${v.error}`) : projectCard(v, agents)
   })
   const main = $('#main')

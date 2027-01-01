@@ -53,7 +53,7 @@ export function deriveRunningStatus(agent: AgentState | null, stageDoneThisTurn:
   return 'running'
 }
 
-/** Map a Linear workflow state type to a factory status for tickets without an agent. */
+/** Map a tracker workflow state type to a factory status for tickets without an agent. */
 export function statusFromLinear(stateType: string, depsDone: boolean): TicketStatus {
   if (stateType === 'completed') return 'done'
   if (stateType === 'canceled' || stateType === 'duplicate') return 'closed'

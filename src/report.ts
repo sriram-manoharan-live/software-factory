@@ -1,5 +1,5 @@
 // Run report: a markdown record of one project run (run log, each ticket's stages, agents,
-// decisions and PRs) for posting to Linear or committing next to the code.
+// decisions and PRs) for posting to the ticket or committing next to the code.
 import type { Deps } from './factory.ts'
 import { runOf } from './projectrun.ts'
 import { stageDef } from './pipeline.ts'
