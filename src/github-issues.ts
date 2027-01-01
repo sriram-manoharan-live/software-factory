@@ -35,8 +35,16 @@ const MARKER = /<!--\s*sf-project-id:\s*(\S+)\s*-->/
 export const slugOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project'
 const labelNames = (r: RawGhIssue): string[] => r.labels.map((l) => l.name)
 
+/** Labels of issues that are not tickets: they never answer to a ticket ID. */
+const NOT_TICKET = ['type:project', 'type:padding', 'type:feature']
+
 export function ghIdentifier(r: RawGhIssue, prefix: string): string {
-  return TITLE_ID.exec(r.title)?.[1] ?? `${prefix}-${r.number}`
+  const titled = TITLE_ID.exec(r.title)?.[1]
+  if (titled) return titled
+  // A project, feature or reserved-number issue is named by its issue number alone, so a project
+  // issue #259 or a padding issue #262 can never be mistaken for the migrated ticket SRI-259 or SRI-262.
+  if (labelNames(r).some((l) => NOT_TICKET.includes(l))) return `#${r.number}`
+  return `${prefix}-${r.number}`
 }
 
 export class GitHubIssues implements Tracker {

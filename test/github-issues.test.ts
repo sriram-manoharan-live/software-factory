@@ -115,6 +115,10 @@ test('identifiers: a [SRI-n] title wins, else prefix-number; slugs are tidy', ()
   const raw = { id: 1, number: 7, title: '[SRI-28] Scaffold', labels: [], state: 'open', html_url: '' } as never
   assert.equal(ghIdentifier(raw, 'SRI'), 'SRI-28')
   assert.equal(ghIdentifier({ ...(raw as object), title: 'Plain' } as never, 'SRI'), 'SRI-7')
+  // Project, feature and reserved-number issues never answer to a ticket ID (they collided with migrated IDs).
+  for (const label of ['type:project', 'type:padding', 'type:feature']) {
+    assert.equal(ghIdentifier({ ...(raw as object), title: label === 'type:project' ? '[Project] Robotic Revolution' : 'Reserved number (migration)', labels: [{ name: label }] } as never, 'SRI'), '#7')
+  }
   assert.equal(new GitHubIssues({ ...defaultConfig('/h'), github: { ...defaultConfig('/h').github, owner: 'me' } }, () => ({ code: 0, stdout: '', stderr: '' })).repo, 'me/sf-tickets')
 })
 
@@ -192,7 +196,9 @@ test('hand-made issues: a project without the id marker, and a ticket whose proj
   assert.deepEqual([plain.description, plain.statusType, plain.statusName], ['', 'completed', 'Done'])
   const loose = t.getIssue('SRI-3')
   assert.deepEqual([loose.projectId, loose.updatedAt], ['gh-ghost', undefined])
-  assert.equal(t.getIssue('SRI-1').updatedAt, '2027-01-01T00:00:00Z')
+  // the project issue #1 is not ticket SRI-1
+  assert.equal(t.getIssue('#1').updatedAt, '2027-01-01T00:00:00Z')
+  assert.throws(() => t.getIssue('SRI-1'), /unknown ticket/)
 })
 
 test('numbers: padding reserves numbers, pull requests are ignored, lists page past 100', () => {
@@ -205,7 +211,9 @@ test('numbers: padding reserves numbers, pull requests are ignored, lists page p
   assert.equal(t.lastNumber(), 3)
   while (gh.issues.length < 120) gh.issues.push({ ...gh.issues[0], id: 6000 + gh.issues.length, number: gh.issues.length + 1 } as Raw)
   assert.equal(t.lastNumber(), 120)
-  assert.equal(t.identifiers().has('SRI-120'), true)
+  // every page was read: the 120th (padding) issue is listed, under its number and not as a ticket ID
+  assert.equal(t.identifiers().has('#120'), true)
+  assert.equal(t.identifiers().has('SRI-120'), false)
 })
 
 test('reads are cached, stale reads survive an outage, and the cache file is reused', () => {
