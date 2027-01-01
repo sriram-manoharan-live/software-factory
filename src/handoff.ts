@@ -79,7 +79,7 @@ export function handoff(base: Deps, id: string, to: string, opts: HandoffOptions
       {
         ...r,
         launch: { ...launch, seq: alive ? launch.seq : (r.launch as LaunchSpec).seq },
-        pendingPrompt: midStage ? providerPrompt(next, id, stage as NonNullable<typeof stage>, d.factoryRoot, true, note) : null,
+        pendingPrompt: midStage ? providerPrompt(next, id, stage as NonNullable<typeof stage>, d.factoryRoot, true, note, d.cfg) : null,
         status: 'running',
         question: null,
         stages: midStage ? { ...r.stages, [stage as string]: { ...r.stages[stage as NonNullable<typeof stage>], status: 'running', provider: next, model: model || undefined } } : r.stages

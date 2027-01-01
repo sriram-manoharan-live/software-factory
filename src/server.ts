@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path'
 import { agentSettings, pinAgent, setAgentSettings, tuned } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
+import { answerDesign, setAskLevel } from './design.ts'
 import { PROVIDER_IDS, PROVIDER_LABEL, providerState, unavailableReason, type ProviderState } from './providers.ts'
 import { projectDocs } from './docs.ts'
 import { handoff } from './handoff.ts'
@@ -139,6 +140,10 @@ export function api(base: Deps, cache: ViewCache, method: string, path: string, 
     cache.clear()
     return { status: 200, body: setInteract(d, id, body.on === true) }
   }
+  if (method === 'POST' && res === 'projects' && id && verb === 'ask-level') {
+    cache.clear()
+    return { status: 200, body: setAskLevel(d, id, String(body.level ?? '')) }
+  }
   if (method === 'POST' && res === 'projects' && id && verb === 'start-ready') {
     cache.clear()
     return { status: 200, body: { started: startReady(d, id) } }
@@ -149,6 +154,7 @@ export function api(base: Deps, cache: ViewCache, method: string, path: string, 
     if (verb === 'act') return { status: 200, body: actOnTicket(d, id, typeof body.prompt === 'string' ? body.prompt : undefined) }
     if (verb === 'close') return { status: 200, body: closeTicket(d, id) }
     if (verb === 'handoff') return { status: 200, body: handoff(d, id, String(body.to ?? '')) }
+    if (verb === 'answer' && d.store.getTicket(id)?.question?.kind === 'design') return { status: 200, body: answerDesign(d, id, String(body.choice ?? body.answer ?? ''), typeof body.note === 'string' ? body.note : undefined) }
     if (verb === 'answer') return { status: 200, body: answerTicket(d, id, String(body.answer ?? '')) }
   }
   return { status: 404, body: { error: `no route for ${method} ${path}`, stages: STAGE_IDS } }

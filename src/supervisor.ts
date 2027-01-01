@@ -395,7 +395,7 @@ function guardMemory(d: Deps, prev: SupervisorStatus | null, now: number, kill: 
     if (next && (memory?.level !== 'high' || !working.length || waited >= cfg.maxDeferMs)) {
       const provider = next.launch?.provider ?? 'claude'
       const t = d.store.updateTicket(next.identifier, (r) => ({ ...withHistory(r, { at: now, stage: r.stage ?? null, event: 'resume', note: `memory has room again after ${Math.round(waited / 60_000)} min` }), deferredAt: null }))
-      if (t.stage && t.stages[t.stage]?.status === 'running') tell(d, t, `${providerPrompt(provider, t.identifier, t.stage, d.factoryRoot, false)} (continue: memory has room again. Run tests with few workers, and only the ones you still need.)`)
+      if (t.stage && t.stages[t.stage]?.status === 'running') tell(d, t, `${providerPrompt(provider, t.identifier, t.stage, d.factoryRoot, false, undefined, d.cfg)} (continue: memory has room again. Run tests with few workers, and only the ones you still need.)`)
       ev({ kind: 'undeferred', ticket: next.identifier, message: `${next.identifier}: memory has room again; resumed` })
       actionAt = now
     }

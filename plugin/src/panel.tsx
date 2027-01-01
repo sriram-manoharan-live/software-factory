@@ -86,13 +86,13 @@ function DecisionPanel({ t }: { t: TicketRow }) {
   const text = read(answer)
   if (!q) return null
   return (
-    <Callout tone="danger" title={q.kind === 'permission' ? 'Permission requested' : q.kind === 'choice' ? 'Agent asks you to choose' : 'Agent asks'} icon="bell">
+    <Callout tone="danger" title={q.kind === 'design' ? `${q.level === 'major' ? 'Major' : 'Minor'} design: ${q.title ?? ''}` : q.kind === 'permission' ? 'Permission requested' : q.kind === 'choice' ? 'Agent asks you to choose' : 'Agent asks'} icon="bell">
       <Stack gap="xs">
         <Code block>{q.prompt.slice(0, 1500)}</Code>
         {q.options.length ? (
           <Row gap="xs" wrap>
             {q.options.map((o) => (
-              <Button size="sm" variant={o.key === '1' ? 'solid' : 'outline'} tone={o.key === '1' ? 'accent' : 'neutral'} onPress={() => reply(t.id, o.key)}>
+              <Button size="sm" variant={o.key === (q.recommended ?? '1') ? 'solid' : 'outline'} tone={o.key === (q.recommended ?? '1') ? 'accent' : 'neutral'} onPress={() => reply(t.id, o.key)}>
                 {`${o.key}. ${o.label}`.slice(0, 60)}
               </Button>
             ))}

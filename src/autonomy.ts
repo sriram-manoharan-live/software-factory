@@ -36,7 +36,7 @@ export function autoDecision(q: Question | null | undefined): string {
 
 /** Answer a ticket that is waiting, unless its project is in interact mode. */
 export function autoAnswer(d: Deps, rec: TicketRecord): boolean {
-  if (rec.status !== 'needs_input' || interactive(d, rec.projectId)) return false
+  if (rec.status !== 'needs_input' || rec.question?.kind === 'design' || interactive(d, rec.projectId)) return false
   const term = rec.agentTerminal as string
   const history = rec.history ?? []
   const since = history.slice(history.findLastIndex((h) => h.event === 'start') + 1)

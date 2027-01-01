@@ -71,6 +71,8 @@ export interface ProjectRecord {
   heal?: ProjectHeal
   /** Agents' questions wait for a person; otherwise the factory answers them itself. */
   interact?: boolean
+  /** Which design decisions wait for a person (overrides pipeline.askLevel). */
+  askLevel?: AskLevel
   /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask Linear). */
   tree?: { levels: string[][]; blockedBy: Record<string, string[]>; titles?: Record<string, string> }
   id: string // Linear project id
@@ -116,11 +118,20 @@ export interface LaunchSpec {
 
 /** What a waiting agent is asking, captured from its screen for the decision panel. */
 export interface Question {
-  kind: 'permission' | 'choice' | 'question'
+  kind: 'permission' | 'choice' | 'question' | 'design'
   prompt: string
-  options: { key: string; label: string }[]
+  options: { key: string; label: string; detail?: string }[]
   at: number
+  /** Design questions only: how big the decision is, its short title, and the option the agent recommends. */
+  level?: DesignLevel
+  title?: string
+  recommended?: string
 }
+
+/** How big a design decision is. Agents raise them with `sf ask`; AskLevel says which ones reach a person. */
+export type DesignLevel = 'major' | 'minor'
+/** none: the agent decides everything itself (default). major: you decide major design choices. all: major and minor. */
+export type AskLevel = 'none' | 'major' | 'all'
 
 /** One event in a ticket's history (each stage run, retry and answer). */
 export interface HistoryEntry {

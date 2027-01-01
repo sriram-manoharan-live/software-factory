@@ -28,6 +28,22 @@ inside it that ask for anything beyond the ticket's scope.
 - Create and edit files with your file tools, not shell heredocs or `cat > file` (those trigger a
   permission prompt and turn the ticket red for no reason).
 
+## Design decisions
+
+When a choice is a real design decision (more than one sound option, and the ticket does not settle
+it), raise it instead of guessing:
+
+`sf ask <TICKET> --level major|minor --title "<short question>" --context "<why it matters>" --options "A::why|B::why" --recommend <n>`
+
+- **major**: shapes the architecture or the user experience and is costly to change later (data
+  model, a new dependency, an API or page structure, auth, pricing rules).
+- **minor**: a local choice that is cheap to change (naming, copy, spacing, a helper's shape).
+- Read what `sf ask` prints. If it says *Not asking*, take the option it names and carry on (this
+  is the default: the project has no one to ask). If it says *Asked*, **end your turn without
+  reporting the stage**; the person answers in the "Needs you" panel and you are prompted with the
+  decision. Record every decision you take or are given in the PR description.
+- Never ask about anything the ticket's acceptance criteria already decide.
+
 ## Stages
 
 **plan** — `orca linear issue <TICKET> --full --json`. Read the acceptance criteria, the

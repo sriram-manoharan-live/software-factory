@@ -1,6 +1,8 @@
 // `sf` command dispatcher. Every verb is deterministic; agents call these instead of improvising.
 import { pinAgent, setAgentSettings } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
+import { promptTable } from './prompts.ts'
+import { answerDesign, askDesign, askLevelByName, parseOptions, setAskLevel } from './design.ts'
 import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -55,7 +57,8 @@ export const USAGE = `sf — Software Factory
 Setup
   sf install [--bin-dir <dir>] [--skills-dir <dir>]   Link skills into Claude Code, put sf on PATH
   sf init --workspace <linearWorkspaceId> --team <KEY> [--owner <gh-owner>]
-  sf config                         Print the effective config
+  sf config                         Print the effective config (including the default prompt of every stage)
+  sf prompts [stage]                Show each stage's prompt; custom ones are marked (set prompts.<stage> in config.json)
 
 Projects
   sf projects                       List factory projects
@@ -88,7 +91,9 @@ Tickets
   sf agents pin <ID> claude|codex|cursor|auto   Choose the agent a ticket starts on
   sf interact <project> [on|off]    Make a project's agents wait for your answers (default: they decide)
   sf act <ID> [prompt...]           Prompt the ticket's agent in its Orca terminal
-  sf answer <ID> <option|text>      Answer what a waiting agent asked (option key or free text)
+  sf answer <ID> <option|text> [--note <text>]   Answer what a waiting agent asked (option key or free text; --note adds a remark to a design choice)
+  sf ask-level <project> [none|major|all]   Which design decisions agents stop to ask you (default none: they decide)
+  sf ask <ID> --level major|minor --title <t> --options "A::why|B::why" [--context <c>] [--recommend <n>]   (agents) Raise a design decision
   sf history <ID> [--json]          Every stage run, retry, question and answer for a ticket
   sf conduct <ID>                   Drive the ticket through the pipeline (runs in its Orca pane)
   sf agent <ID>                     Run the ticket's agent, relaunching on model/context switches
@@ -394,8 +399,42 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       return 0
     }
 
+    case 'prompts': {
+      const rows = promptTable(d.cfg).filter((r) => !sub || r.stage === sub)
+      if (!rows.length) throw new Error(`unknown stage: ${sub}`)
+      for (const r of rows) print(`${r.stage}${r.custom ? '  (custom)' : ''}\n  ${r.prompt}`)
+      return 0
+    }
+
+    case 'ask-level': {
+      const name = need(sub, 'project')
+      if (!rest[0]) return print(`${name}: design questions ${askLevelByName(d, name)}`), 0
+      print(`${name}: design questions ${setAskLevel(d, name, rest[0]).askLevel}`)
+      return 0
+    }
+
+    case 'ask': {
+      const id = need(sub, 'ticket id')
+      const level = flags.level
+      if (level !== 'major' && level !== 'minor') throw new Error('--level must be major or minor')
+      const r = askDesign(d, id, {
+        level,
+        title: need(typeof flags.title === 'string' ? flags.title : undefined, '--title'),
+        context: typeof flags.context === 'string' ? flags.context : undefined,
+        options: parseOptions(need(typeof flags.options === 'string' ? flags.options : undefined, '--options')),
+        recommend: typeof flags.recommend === 'string' ? Number(flags.recommend) : undefined
+      })
+      print(r.message)
+      return 0
+    }
+
     case 'answer': {
       const id = need(sub, 'ticket id')
+      if (d.store.getTicket(id)?.question?.kind === 'design') {
+        const r = answerDesign(d, id, rest[0] ?? '', typeof flags.note === 'string' ? flags.note : undefined)
+        print(`${id} ← ${r.history?.at(-1)?.note}`)
+        return 0
+      }
       const r = answerTicket(d, id, need(rest.join(' ') || undefined, 'answer'))
       print(`${id} ← ${r.history?.at(-1)?.note}`)
       return 0

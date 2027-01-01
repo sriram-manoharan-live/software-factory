@@ -52,10 +52,13 @@ export const STAGES: readonly { id: string; label: string }[] = [
 ]
 
 export interface Question {
-  kind: 'permission' | 'choice' | 'question'
+  kind: 'permission' | 'choice' | 'question' | 'design'
   prompt: string
-  options: { key: string; label: string }[]
+  options: { key: string; label: string; detail?: string }[]
   at: number
+  level?: 'major' | 'minor'
+  title?: string
+  recommended?: string
 }
 
 export interface HistoryEntry {

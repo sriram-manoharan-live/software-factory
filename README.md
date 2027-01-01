@@ -134,6 +134,15 @@ the first time it is planned. It is never worked: the factory leaves it out of t
   moves to an agent that has not tried it. To be asked instead, run `sf interact <project>` (or
   `sf supervisor interact <project>`), or use **Interact** on the project page or plugin;
   `sf interact <project> off` goes back.
+- **Design questions (ask level):** three settings, `none` (default: agents decide every design
+  choice), `major` (agents stop and ask about major design decisions) and `all` (major and minor).
+  Set it per project with `sf ask-level <project> none|major|all`, in the Action Center header, or
+  factory-wide with `pipeline.askLevel` in `config.json`. An agent raises a decision with
+  `sf ask <ID> --level major|minor --title … --options "A::why|B::why" --recommend n`; when the
+  level does not cover it, `sf ask` tells the agent to take its recommendation, otherwise the ticket
+  waits in **Needs you**, a panel with the question, its options (recommended one marked) and a note
+  box. Answer in the panel, or with `sf answer <ID> <n> [--note …]`; the agent is prompted with your
+  decision and records it in the PR.
 - **Decisions:** when an agent needs you, the conductor captures what it's asking: the permission
   prompt (command plus numbered options), a choice, or its question. The Action Center lists them
   under *Decisions needed* and the plugin shows them on the ticket card. Option buttons press that
@@ -408,6 +417,10 @@ sf status [<ID>]    sf history <ID>    sf act <ID> "<prompt>"    sf answer <ID> 
 
 `~/.software-factory/config.json` (merged over defaults in `src/config.ts`):
 
+- `prompts`: the prompt of every stage, with its default shown (`sf config`, or `sf prompts [stage]`,
+  which marks changed ones). Change `prompts.<stage>` in `config.json` and your text is added to
+  that stage's prompt, with the instruction to follow it over the defaults where they differ. The
+  full guidance stays in `skills/sf-stage/SKILL.md`.
 - `models`: model per stage. Defaults: opus for plan, advisor, security and code review; sonnet
   for implement, simplify, sync and QA; haiku for commit/push and merge. `complexModel` replaces
   the implement model when a ticket's estimate ≥ `complexEstimate` or it is labelled `complex`.
