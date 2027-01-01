@@ -269,6 +269,8 @@ test('migration copies projects, tickets, blockers and reserves numbers; re-runn
   const r = await migrateToGitHub(d, d.linear, t, { log: (s) => log.push(s), sleep: (ms) => slept.push(ms) })
   assert.deepEqual([r.projects, r.created.sort(), r.relations, r.failed], [2, ['SRI-1', 'SRI-2', 'SRI-8', 'SRI-9'], 1, []])
   assert.equal(r.padded > 0, true)
+  assert.match(d.store.getTicket('SRI-1')!.url!, /github\.com\/o\/t\/issues\/\d+/)
+  assert.match(d.store.getProject('p1')!.url!, /github\.com\/o\/t\/issues\//)
   assert.equal(t.getIssue('SRI-1').stateType, 'completed')
   assert.equal(t.getIssue('SRI-2').stateType, 'started')
   assert.equal(t.getIssue('SRI-9').stateType, 'canceled')

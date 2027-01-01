@@ -26,7 +26,8 @@ export async function migrateToGitHub(d: Deps, source: Tracker, target: GitHubIs
   for (const p of d.store.listProjects()) {
     report.projects++
     if (!have.has(p.id) && !opts.dryRun) {
-      await target.createProject(p.name, `Migrated from ${p.url ?? 'Linear'}. Repo: ${p.repo ?? 'none'}.`, true, p.id)
+      const made = await target.createProject(p.name, `Migrated from ${p.url ?? 'Linear'}. Repo: ${p.repo ?? 'none'}.`, true, p.id)
+      d.store.updateProject(p.id, (x) => ({ ...x, url: made.url }))
       log(`project ${p.name}`)
     }
     const byId = new Map<string, LinearIssue>()
@@ -43,7 +44,7 @@ export async function migrateToGitHub(d: Deps, source: Tracker, target: GitHubIs
         continue
       }
       try {
-        target.createIssue({
+        const made = target.createIssue({
           identifier: i.identifier,
           title: i.title,
           body: `${i.description ?? ''}\n\n---\nMigrated from Linear: ${i.url}`,
@@ -52,6 +53,8 @@ export async function migrateToGitHub(d: Deps, source: Tracker, target: GitHubIs
           labels: i.labels,
           state: STATE[i.stateType]
         })
+        // Links in the factory's own records (PR bodies, pages) now point at the new issue.
+        if (d.store.getTicket(i.identifier)) d.store.updateTicket(i.identifier, (t) => ({ ...t, url: made.url }))
         report.created.push(i.identifier)
         log(`${i.identifier} ${i.title}`)
         pause(700)
