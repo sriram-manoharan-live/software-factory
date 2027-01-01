@@ -263,7 +263,7 @@ export class GitHubIssues implements Tracker {
   }
 
   relations(identifier: string): Relation[] {
-    const rows = this.cached(`rel:${identifier}`, GitHubIssues.TTL_MS, () => this.api<RawGhIssue[]>('GET', `repos/${this.repo}/issues/${this.number(identifier)}/dependencies/blocked_by`))
+    const rows = this.cached(`rel:${identifier}`, GitHubIssues.TTL_MS, () => this.pages<RawGhIssue>(`repos/${this.repo}/issues/${this.number(identifier)}/dependencies/blocked_by`))
     return rows.map((r) => ({ type: 'blocks', relationship: 'blockedBy', related: ghIdentifier(r, this.prefix) }))
   }
 

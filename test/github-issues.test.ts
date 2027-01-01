@@ -84,7 +84,10 @@ class FakeGitHub {
         this.deps[n] = [...(this.deps[n] ?? []), this.issues.find((i) => i.id === body.issue_id)!.number]
         return ok({})
       }
-      return ok((this.deps[n] ?? []).map((d) => this.issues[d - 1]))
+      // like GitHub: 30 a page unless per_page says otherwise
+      const size = Number(q.get('per_page') ?? 30)
+      const page = Number(q.get('page') ?? 1)
+      return ok((this.deps[n] ?? []).slice((page - 1) * size, page * size).map((d) => this.issues[d - 1]))
     }
     if ((m = /^repos\/o\/t\/issues\/(\d+)\/comments$/.exec(p))) {
       const n = Number(m[1])
@@ -373,4 +376,12 @@ test('CLI: sf tracker migrate (dry run, then for real) into a fake GitHub', asyn
   d.world.addIssue('SRI-2', 'Two', { project: { id: 'p1' } })
   assert.equal(await run('tracker', 'migrate'), 1)
   assert.match(out.join('\n'), /failed SRI-2: /)
+})
+
+test('blocked-by lists page past GitHub\'s default 30 (a ticket waiting on 31 others sees all of them)', () => {
+  const { gh, t } = make()
+  for (let i = 1; i <= 32; i++) gh.issues.push({ id: 1000 + i, number: i, title: `[SRI-${i}] T${i}`, html_url: 'u', body: '', state: 'open', state_reason: null, labels: [{ name: 'type:ticket' }] })
+  gh.deps[32] = Array.from({ length: 31 }, (_, i) => i + 1)
+  assert.equal(t.blockedBy('SRI-32').length, 31)
+  assert.equal(t.blockedBy('SRI-32').includes('SRI-31'), true)
 })
