@@ -71,6 +71,11 @@ ul.events { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 3
 .decisions { border-color: var(--s-needs_input); }
 .dec-item { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
 .decision { margin-top: 8px; }
+.opts { display: grid; gap: 6px; margin: 8px 0; }
+.opt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; background: var(--bg); }
+.opt:has(input:checked) { border-color: var(--s-needs_input); }
+.design textarea { width: 100%; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }
+.lvl-major { border-color: var(--s-failed); } .lvl-minor { border-color: var(--line); }
 .decision pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 12px; max-height: 220px; overflow: auto; margin: 6px 0; }
 .decision pre.clip { max-height: 110px; }
 .decision .answer { flex: 1; min-width: 160px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }

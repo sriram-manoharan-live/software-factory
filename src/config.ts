@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { AskLevel } from './state.ts'
+import { DEFAULT_PROMPTS } from './prompts.ts'
 
 export const STAGE_IDS = [
   'plan',
@@ -47,6 +49,8 @@ export interface FactoryConfig {
   }
   /** Model per stage; `default` covers anything not listed. */
   models: Record<StageId | 'default', string>
+  /** Prompt per stage. The defaults are shown here; change one and your text is added to that stage's prompt. */
+  prompts: Record<StageId, string>
   /** Tickets with estimate >= complexEstimate (or label `complex`) use complexModel for implement. */
   complexModel: string
   complexEstimate: number
@@ -75,6 +79,8 @@ export interface FactoryConfig {
     finalQa: boolean
     /** Most final-QA rounds per project run set (QA fails -> bug tickets -> fix -> QA again). */
     finalQaMaxRounds: number
+    /** Design decisions agents stop to ask about: none (default), major, or all (major and minor). A project can override it. */
+    askLevel: AskLevel
     /** Stages skipped for every ticket (set per project by `lean`). */
     skipStages?: StageId[]
   }
@@ -165,6 +171,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
     // auto: Claude's safety check approves routine actions and still asks before risky ones, so a red
     // ticket means a real decision. Use 'acceptEdits' to be asked about every shell command.
     agent: { command: 'claude', permissionMode: 'auto', autoCompactPct: 75 },
+    prompts: { ...DEFAULT_PROMPTS },
     models: {
       default: 'claude-sonnet-5-5',
       plan: 'claude-opus-5-5',
@@ -189,7 +196,7 @@ export function defaultConfig(home = join(homedir(), '.software-factory')): Fact
       compactBefore: ['advisor', 'code_review'],
       clearBefore: ['qa']
     },
-    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true, finalQa: true, finalQaMaxRounds: 5 },
+    pipeline: { autoMerge: true, autoStartReady: false, autoClose: true, pollMs: 3000, questionGraceMs: 20_000, autonomous: true, askLevel: 'none', finalQa: true, finalQaMaxRounds: 5 },
     supervisor: {
       maxAgents: 3,
       tickMs: 30_000,
@@ -247,6 +254,9 @@ export function validateConfig(cfg: FactoryConfig): void {
   const problems: string[] = []
   for (const s of cfg.context.compactBefore.concat(cfg.context.clearBefore)) {
     if (!(STAGE_IDS as readonly string[]).includes(s)) problems.push(`unknown stage in context policy: ${s}`)
+  }
+  for (const k of Object.keys(cfg.prompts)) {
+    if (!(STAGE_IDS as readonly string[]).includes(k)) problems.push(`unknown stage in prompts: ${k}`)
   }
   for (const k of Object.keys(cfg.models)) {
     if (k !== 'default' && !(STAGE_IDS as readonly string[]).includes(k)) problems.push(`unknown stage in models: ${k}`)

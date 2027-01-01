@@ -141,6 +141,7 @@ function renderProject() {
       ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
     el('div', { class: 'row' },
       ...runControls(p),
+      askLevelControl(p, v),
       el('button', { class: `btn${p.interact ? ' primary' : ''}`, title: p.interact ? 'Agents wait for your answers' : 'Agents decide for themselves', on: { click: async () => { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/interact`, { on: !p.interact }); toast(p.interact ? 'Agents now decide for themselves' : 'Agents will now wait for your answers'); refresh() } } }, `Interact: ${p.interact ? 'on' : 'off'}`),
       el('button', { class: 'btn', disabled: !v.ready.length, on: { click: async () => { const r = await call('POST', `/api/projects/${p.id}/start-ready`, {}); toast(`Started ${r.started.join(', ') || 'nothing'}`); refresh() } } }, `▶ Start ready (${v.ready.length})`),
       el('button', { class: 'btn', on: { click: refresh } }, '↻ Refresh')))
@@ -278,9 +279,37 @@ function runControls(p) {
   ]
 }
 
+const ASK = { none: "Don't ask (agents decide)", major: 'Ask: major design', all: 'Ask: major + minor' }
+function askLevelControl(p, v) {
+  const sel = el('select', { class: 'num', title: 'Which design decisions agents stop to ask you about', 'data-keep': `ask:${p.id}` },
+    ...Object.entries(ASK).map(([k, label]) => el('option', { value: k, ...(k === v.askLevel ? { selected: 'selected' } : {}) }, label)))
+  sel.onchange = async () => { try { await call('POST', `/api/projects/${encodeURIComponent(p.id)}/ask-level`, { level: sel.value }); toast(ASK[sel.value]) } catch (e) { toast(e.message) } refresh() }
+  return sel
+}
+
+function designView(t, q) {
+  let choice = q.recommended ?? null
+  const note = el('textarea', { class: 'answer', rows: '2', placeholder: 'Optional note or your own answer…', 'data-keep': `note:${t.id}` })
+  const cards = q.options.map((o) => {
+    const radio = el('input', { type: 'radio', name: `d-${t.id}`, ...(o.key === choice ? { checked: 'checked' } : {}) })
+    radio.onchange = () => { choice = o.key }
+    return el('label', { class: 'opt' }, radio, el('span', {}, el('b', {}, `${o.key}. ${o.label}`), o.key === q.recommended ? el('span', { class: 'pill' }, 'recommended') : null, o.detail ? el('div', { class: 'muted' }, o.detail) : null))
+  })
+  const send = async (pick) => {
+    try { await call('POST', `/api/tickets/${t.id}/answer`, { choice: pick ?? '', note: note.value }); clean(note); note.value = ''; toast(`${t.id}: decision sent`) } catch (e) { toast(e.message) }
+    refresh()
+  }
+  return el('div', { class: 'decision design' },
+    el('div', { class: 'dq' }, el('span', { class: `pill lvl-${q.level}` }, q.level === 'major' ? 'Major design' : 'Minor design'), el('b', {}, ` ${q.title}`), el('span', { class: 'muted' }, ` · ${fmtTime(q.at)}`)),
+    q.prompt !== q.title ? el('pre', {}, q.prompt) : null,
+    el('div', { class: 'opts' }, ...cards), note,
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', on: { click: () => send(choice) } }, 'Submit decision'), el('button', { class: 'btn', on: { click: () => send(q.recommended) } }, 'Use recommended')))
+}
+
 function questionView(t, compact) {
   const q = t.question
   if (!q) return null
+  if (q.kind === 'design') return designView(t, q)
   const text = el('input', { type: 'text', placeholder: 'Type an answer…', class: 'answer', 'data-keep': `answer:${t.id}${compact ? '' : ':drawer'}` })
   const send = async (answer) => {
     try { await call('POST', `/api/tickets/${t.id}/answer`, { answer }); clean(text); text.value = ''; toast(`${t.id}: answered`) } catch (e) { toast(e.message) }
@@ -296,7 +325,7 @@ function questionView(t, compact) {
 function renderDecisions(v) {
   const waiting = v.tickets.filter((t) => t.status === 'needs_input')
   if (!waiting.length) return el('span')
-  return el('section', { class: 'sup decisions' }, el('b', {}, `Decisions needed (${waiting.length})`),
+  return el('section', { class: 'sup decisions' }, el('b', {}, `Needs you (${waiting.length})`),
     ...waiting.map((t) => el('div', { class: 'dec-item' }, el('div', {}, el('span', { class: 'dot', style: `--c:${cssVar('needs_input')}` }, `${t.id} `), t.title, t.stageLabel ? el('span', { class: 'muted' }, ` · ${t.stageLabel}`) : null),
       questionView(t, true) ?? el('div', { class: 'muted' }, 'Waiting for the agent to show its question…'))))
 }
@@ -595,7 +624,7 @@ function projectCard(v, agents) {
           p.repo ? el('a', { href: `https://github.com/${p.repo}`, target: '_blank', rel: 'noopener' }, 'GitHub') : null,
           el('a', { href: `#${p.id}` }, 'Action Center')
         ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])))),
-      el('div', { class: 'row', style: 'margin:0' }, ...runControls(p),
+      el('div', { class: 'row', style: 'margin:0' }, ...runControls(p), askLevelControl(p, v),
         el('button', { class: 'btn', disabled: !v.ready.length, on: { click: () => post(`/api/projects/${p.id}/start-ready`, {}, 'Started ready tickets') } }, `▶ Start ready (${v.ready.length})`),
         el('button', { class: `btn${p.interact ? ' primary' : ''}`, on: { click: () => post(`/api/projects/${p.id}/interact`, { on: !p.interact }, p.interact ? 'Agents now decide for themselves' : 'Agents will now wait for your answers') } }, `Interact: ${p.interact ? 'on' : 'off'}`))),
     el('div', { class: 'progress' }, el('b', {}, `${done} of ${v.tickets.length} done (${pct}%)`),

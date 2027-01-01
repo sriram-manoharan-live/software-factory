@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { FactoryConfig, StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import type { Deps } from './factory.ts'
+import { customPrompt } from './prompts.ts'
 import { modelFor, stagePrompt, type TicketTraits } from './pipeline.ts'
 import { codexBin } from './review.ts'
 
@@ -131,14 +132,16 @@ export function providerArgs(cfg: FactoryConfig, id: ProviderId, model: string |
  * The prompt that runs a stage. Claude invokes the skill; other providers are pointed at the same
  * instructions file, with a hand-off when they pick up a ticket mid-pipeline.
  */
-export function providerPrompt(id: ProviderId, ticket: string, stage: StageId, factoryRoot: string, handoff: boolean, note?: string): string {
-  if (id === 'claude' && !handoff) return stagePrompt(ticket, stage)
+export function providerPrompt(id: ProviderId, ticket: string, stage: StageId, factoryRoot: string, handoff: boolean, note?: string, cfg?: Pick<FactoryConfig, 'prompts'>): string {
+  const custom = cfg ? customPrompt(cfg, stage) : ''
+  const extra = custom ? ` Custom instructions for this stage (follow them over the defaults where they differ): ${custom}` : ''
+  if (id === 'claude' && !handoff) return `${stagePrompt(ticket, stage)}${extra}`
   const skill = join(factoryRoot, 'skills', 'sf-stage', 'SKILL.md')
   const intro = handoff
     ? `You are taking over Software Factory ticket ${ticket} mid-pipeline from another agent. First read ${note ? `the handoff note ${note}, ` : ''}.sf/tickets/${ticket}.md (the plan), \`git log --oneline origin/main..HEAD\` and \`sf history ${ticket}\` to see what is done. `
     : ''
   const how = id === 'claude' ? stagePrompt(ticket, stage) : `Read and follow ${skill} to run stage "${stage}" of ticket ${ticket}; where it names a Claude command (/simplify, /security-review, /code-review) do that review yourself.`
-  return `${intro}${how} Report it with \`sf stage ${ticket} ${stage} done\` and stop.`
+  return `${intro}${how}${extra} Report it with \`sf stage ${ticket} ${stage} done\` and stop.`
 }
 
 /** Live provider state: installed CLIs, Orca's usage numbers, and rate limits the supervisor saw. */

@@ -12,7 +12,7 @@ import type { Linear, LinearIssue, LinearProject } from './linear.ts'
 import { pathSelector, type Orca } from './orca.ts'
 import { contextPct, firstStage, STAGES, stageDef } from './pipeline.ts'
 import { providerPrompt } from './providers.ts'
-import type { HistoryEntry, ProjectRecord, Question, Store, TicketRecord } from './state.ts'
+import type { AskLevel, HistoryEntry, ProjectRecord, Question, Store, TicketRecord } from './state.ts'
 import { sidebarName, STATUS_COLOR, statusFromLinear, type TicketStatus } from './status.ts'
 
 export interface Deps {
@@ -161,6 +161,8 @@ export interface ProjectView {
   counts: Record<TicketStatus, number>
   /** Current dependency stage of a running project (0-based), null when none/finished. */
   level: number | null
+  /** Which design decisions wait for you here (the project's choice, else the factory default). */
+  askLevel: AskLevel
 }
 
 /** Status of one ticket from Linear plus the factory's own record. */
@@ -228,7 +230,7 @@ export function projectView(d: Deps, projectId: string): ProjectView {
   const level = g.levels.findIndex((ids) => ids.some((id) => !finished(id)))
   const tree = { levels: g.levels, blockedBy: Object.fromEntries(tickets.map((t) => [t.id, t.blockedBy])), titles: Object.fromEntries(tickets.map((t) => [t.id, t.title])) }
   if (JSON.stringify(tree) !== JSON.stringify(project.tree)) d.store.updateProject(projectId, (p) => ({ ...p, tree }))
-  return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts, level: level === -1 ? null : level }
+  return { project, tickets, levels: g.levels, layout: layoutGraph(g), ready: readyTickets(g, isDone, isActive), counts, level: level === -1 ? null : level, askLevel: project.askLevel ?? d.cfg.pipeline.askLevel }
 }
 
 // ---------- tickets ----------
@@ -325,7 +327,7 @@ export function actOnTicket(d: Deps, identifier: string, prompt?: string): { sta
     startTicket(d, identifier, { force: true })
     return { started: true, prompt: null }
   }
-  const text = prompt?.trim() || providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage ?? firstStage(), d.factoryRoot, false)
+  const text = prompt?.trim() || providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage ?? firstStage(), d.factoryRoot, false, undefined, d.cfg)
   d.orca.send(rec.agentTerminal, text)
   d.orca.focus(rec.agentTerminal)
   d.store.updateTicket(identifier, (t) => ({ ...t, status: t.status === 'failed' || t.status === 'needs_input' ? 'running' : t.status }))

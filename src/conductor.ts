@@ -55,7 +55,7 @@ export function enterStage(rec: TicketRecord, stage: StageId, tokens: number | n
   if (ctx === 'compact' && provider === 'claude') out.push({ kind: 'compact', text: `/compact Keep: ticket ${rec.identifier}, its plan, decisions, files changed, open issues. Next stage: ${stageDef(stage).label}.` })
   if (switching || ctx === 'clear' || model !== (rec.launch?.model ?? model)) out.push({ kind: 'relaunch', model, resume: !switching && ctx !== 'clear', provider })
   out.push({ kind: 'start-stage', stage, model, provider })
-  out.push({ kind: 'prompt', text: providerPrompt(provider, rec.identifier, stage, factoryRoot, switching && Boolean(rec.stage)) })
+  out.push({ kind: 'prompt', text: providerPrompt(provider, rec.identifier, stage, factoryRoot, switching && Boolean(rec.stage), undefined, cfg) })
   return out
 }
 
@@ -162,7 +162,7 @@ export function resumeInterrupted(d: Deps, identifier: string, opts: TickOptions
   const live = d.orca.agentState(rec.worktreeSelector, term)
   if (live && live.state !== 'done') return null
   waitFor(() => agentReady(d, term), opts.waitMs ?? 90_000, sleep)
-  const text = providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage, d.factoryRoot, false)
+  const text = providerPrompt(rec.launch?.provider ?? 'claude', identifier, rec.stage, d.factoryRoot, false, undefined, d.cfg)
   submitPrompt(d, term, text, sleep)
   return text
 }
@@ -315,9 +315,13 @@ export function conductTick(base: Deps, identifier: string, turnSeen: boolean, o
       }
     } else if (a.kind === 'status') {
       // Waiting on a person: capture what is being asked for the decision panel.
-      const question = a.status === 'needs_input' ? parseQuestion(d.orca.screen(term), d.orca.lastMessage(rec.worktreeSelector as string), d.store.now()) : null
       rec = d.store.updateTicket(identifier, (t) => {
+        // A design question the agent raised with `sf ask` is already recorded (and may have landed
+        // just now): keep it as it is.
+        const design = a.status === 'needs_input' && t.question?.kind === 'design'
+        const question = design ? t.question : a.status === 'needs_input' ? parseQuestion(d.orca.screen(term), d.orca.lastMessage(t.worktreeSelector as string), d.store.now()) : null
         const base = { ...t, status: a.status, question }
+        if (design) return base
         return a.status === 'needs_input' ? withHistory(base, { at: d.store.now(), stage: t.stage as StageId, event: 'needs-input', note: question?.prompt.split('\n')[0].slice(0, 200) }) : base
       })
     } else {
