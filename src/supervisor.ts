@@ -299,9 +299,10 @@ export function superviseTick(base: Deps, opts: TickOptions = {}): TickReport {
 
   // Re-assert each ticket's board status now and then: only stage changes set it, so a workspace
   // that drifted (e.g. marked completed while still in QA) would otherwise keep the wrong colour.
+  // Done tickets are left alone: a slow Orca would spend every tick renaming dozens of finished ones.
   let boardSyncAt = prev?.boardSyncAt ?? null
   if (boardSyncAt === null || now - boardSyncAt >= BOARD_RESYNC_MS) {
-    for (const t of d.store.listTickets().filter((x) => x.worktreeSelector && x.status !== 'closed')) {
+    for (const t of d.store.listTickets().filter((x) => x.worktreeSelector && x.status !== 'closed' && x.status !== 'done')) {
       try {
         syncSidebar(d, t)
       } catch (e) {
