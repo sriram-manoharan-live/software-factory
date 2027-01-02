@@ -1,17 +1,17 @@
 # Software Factory
 
-A Linear-driven software factory for [Orca](https://orca.build). Start a project in Linear and the
-factory creates its GitHub repo and Orca project, plans it into a dependency tree of Linear tickets,
+A GitHub Issues-driven software factory for [Orca](https://orca.build). Start a project in the tickets repo and the
+factory creates its GitHub repo and Orca project, plans it into a dependency tree of GitHub issues,
 and runs each ticket in its own Orca workspace through a staged agent pipeline. You watch and steer
 it from an Action Center web app and an Orca sidebar plugin.
 
 ```
-Linear project "started"
+Project "started" (issue labelled sf:started)
   └─ sf watch (Orca automation, every 10 min, precheck-gated)
        ├─ private GitHub repo + scaffold + push          (gh)
        ├─ Orca project in the left pane                   (orca repo add)
        └─ planning agent: /sf-plan-project                (opus + advisor)
-             └─ sf plan apply → Linear tickets + blocked-by relations
+             └─ sf plan apply → GitHub issues + blocked-by dependencies
 
 Ticket start (Action Center ▶ / plugin / sf start)
   └─ Orca workspace on branch sf/<id>-<slug>, sidebar "🟡 SRI-12 Title · Stage"
@@ -20,7 +20,7 @@ Ticket start (Action Center ▶ / plugin / sf start)
 
 Pipeline: Plan → Implement → Commit & push (draft PR) → Advisor → Simplify → Security review
           → Code review → Adversarial review (Codex / other model) → PR comments (Copilot, resolve all)
-          → Sync main → Commit & push → Manual QA (results on Linear) → Merge
+          → Sync main → Commit & push → Manual QA (results on the issue) → Merge
 
 Supervisor (sf supervise, its own Orca pane): agent cap, usage throttle, auto-start, auto-repair
 Combo testing (sf combo): several features merged onto main in one workspace, tested together
@@ -94,7 +94,7 @@ Center** on each ticket.
 
 ## Project summary ticket and test recordings
 
-Every project gets a Linear **summary ticket** ("<Project>: project summary & test recordings")
+Every project gets a **summary issue** ("<Project>: project summary & test recordings")
 the first time it is planned. It is never worked: the factory leaves it out of the dependency tree.
 
 - Each plan and replan (`sf plan apply`) is posted there with its stage tree.
@@ -158,7 +158,7 @@ Action Center shows it on every project page, where you can change the agent cap
 
 - **Agent cap:** `supervisor.maxAgents` (default 3, editable live). Ready tickets are started
   automatically, one per tick and `minStartGapMs` apart, so agents don't all hit the API at once.
-- **Home page** (http://127.0.0.1:4777): every project with its Linear and GitHub links, dependency tree, run
+- **Home page** (http://127.0.0.1:4777): every project with its issue and GitHub links, dependency tree, run
   controls, and a table of what each ticket is doing, at which stage, on which agent. The Action Center tab is the
   per-project view.
 - **Agent configuration** (on the home page, or `sf agents`): which agents and in what order, tickets per agent,
@@ -234,16 +234,16 @@ The Action Center (project header) and the Orca plugin (Projects) show *final QA
 ## Skills
 
 The factory ships seven Claude Code skills (in `skills/`). `sf install` links them into
-`~/.claude/skills`. Agents run them; every change to Linear, GitHub, Orca or factory state goes
+`~/.claude/skills`. Agents run them; every change to GitHub Issues, GitHub, Orca or factory state goes
 through a deterministic `sf` command, never through the agent improvising.
 
 ### Skills in the order a project uses them
 
 ```
-Linear project started
+Project started
   └─ /sf-watch ──► bootstrap (repo, Orca project, summary ticket)
         └─ /sf-project-scope ──► researched scope on the summary ticket
-              └─ /sf-plan-project ──► tickets + dependencies in Linear
+              └─ /sf-plan-project ──► tickets + dependencies in GitHub Issues
                     └─ per ticket, per stage: /sf-stage  (QA stage: /sf-manual-qa)
                           └─ on demand, several features together: /sf-combo-test
                     └─ every ticket done: /sf-project-qa (whole project, screenshots + video)
@@ -251,18 +251,18 @@ Linear project started
 
 | # | Skill name | Started by | Model / effort | What it does | Output | `sf` commands it uses |
 |---|---|---|---|---|---|---|
-| 1 | **`sf-watch`** | Orca automation every 10 min (only when `sf watch --check` finds a new project) | default | Picks up Linear projects newly in *started* and bootstraps them: private GitHub repo, Orca project in the left pane, then scoping | repo + Orca project | `sf watch` |
-| 2 | **`sf-project-scope`** | Bootstrap, or `sf project scope <id>` | **most capable model (Opus 5.5) at high effort** (`scoping.model`, `scoping.effort`) | Reads the author's project description and researches it with the **deep-research** skill (web search fallback): prior art, users, technical options with trade-offs, security and compliance, pitfalls. Writes a detailed scope: summary, users and jobs, goals and non-goals, numbered testable requirements (R1…), technical approach, data and interfaces, risks, milestones with acceptance criteria, and **references** cited inline | `.sf/scope.md` in the repo, posted to the project's **Linear summary ticket**; then opens the planner | `sf project scope-post`, `sf project plan` |
-| 3 | **`sf-plan-project`** | `sf-project-scope` (or bootstrap with scoping off, or `sf project plan`); `… replan <goal>` from **Replan** | Opus | Plans from the scope: milestones become tickets in order, every requirement R# is covered (cited in the tickets), true dependencies only, small tickets; the advisor reviews the plan. **Replan mode** adds tickets, depends on existing ones, cancels not-started ones, then resumes or starts the run | Linear tickets + blocked-by relations; plan posted to the summary ticket | `sf plan validate`, `sf plan apply`, `sf graph`, `sf project resume/start` |
+| 1 | **`sf-watch`** | Orca automation every 10 min (only when `sf watch --check` finds a new project) | default | Picks up projects newly in *started* (labelled `sf:started`) and bootstraps them: private GitHub repo, Orca project in the left pane, then scoping | repo + Orca project | `sf watch` |
+| 2 | **`sf-project-scope`** | Bootstrap, or `sf project scope <id>` | **most capable model (Opus 5.5) at high effort** (`scoping.model`, `scoping.effort`) | Reads the author's project description and researches it with the **deep-research** skill (web search fallback): prior art, users, technical options with trade-offs, security and compliance, pitfalls. Writes a detailed scope: summary, users and jobs, goals and non-goals, numbered testable requirements (R1…), technical approach, data and interfaces, risks, milestones with acceptance criteria, and **references** cited inline | `.sf/scope.md` in the repo, posted to the project's **summary issue**; then opens the planner | `sf project scope-post`, `sf project plan` |
+| 3 | **`sf-plan-project`** | `sf-project-scope` (or bootstrap with scoping off, or `sf project plan`); `… replan <goal>` from **Replan** | Opus | Plans from the scope: milestones become tickets in order, every requirement R# is covered (cited in the tickets), true dependencies only, small tickets; the advisor reviews the plan. **Replan mode** adds tickets, depends on existing ones, cancels not-started ones, then resumes or starts the run | GitHub issues + blocked-by dependencies; plan posted to the summary ticket | `sf plan validate`, `sf plan apply`, `sf graph`, `sf project resume/start` |
 | 4 | **`sf-stage`** | The ticket's conductor, once per stage | per stage (`models`), with provider failover | Runs exactly one pipeline stage of one ticket (table below), reports it with `sf stage`, ends its turn. Commit & push opens the PR; Merge is done by the factory | code, commits, PR | `sf stage`, `sf pr open`, `sf adversary`, `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` |
-| 5 | **`sf-manual-qa`** | `sf-stage <ID> qa` | Sonnet, fresh session | Turns acceptance criteria and edge cases into test cases, actually runs every one (CLI, server, browser), records actual output | PASS/FAIL table on the ticket's Linear issue | `sf qa-report` |
+| 5 | **`sf-manual-qa`** | `sf-stage <ID> qa` | Sonnet, fresh session | Turns acceptance criteria and edge cases into test cases, actually runs every one (CLI, server, browser), records actual output | PASS/FAIL table on the ticket's the tracker issue | `sf qa-report` |
 | 6 | **`sf-combo-test`** | `sf combo <project> [IDs]` | QA model | Tests several features together on latest main: full suite, each feature's tests, their interactions; reports conflicts per feature | summary comment on every ticket in the combination | `sf combo-report` |
 | 7 | **`sf-project-qa`** | The run finishing (every ticket done), **Test entire project**, or `sf project qa <id>` | QA model | Manually tests the whole finished project with dummy data: every scenario, a throwaway inbox for codes, no real submissions; records screenshots and video | PASS/FAIL scenario table with evidence on the summary ticket; follow-up tickets for failures | `sf project qa-report` |
 
 Claude Code built-ins the stages use: `/simplify`, `/security-review`, `/code-review`, `/compact`,
 and the advisor (or an Opus subagent when no advisor tool is available).
 
-**Where the details land:** the project's Linear **summary ticket** collects the scope (with
+**Where the details land:** the project's **summary issue** collects the scope (with
 references), every plan and replan, every run report, and links to the test recordings. The
 supervisor and planner work from it, so a new run, a replan or a person picking the project up
 starts from the same record.
@@ -273,7 +273,7 @@ starts from the same record.
 |---|---|---|---|---|
 | 1 | **Plan** | opus | `.sf/tickets/<ID>.md` written | fresh session |
 | 2 | **Implement** | sonnet (opus if estimate ≥ 5 or label `complex`) | acceptance criteria met with tests, suite green | |
-| 3 | **Commit & push** | haiku | branch pushed, draft PR opened (`--pr` recorded, attached to Linear) | |
+| 3 | **Commit & push** | haiku | branch pushed, draft PR opened (`--pr` recorded, commented on the issue) | |
 | 4 | **Advisor** | opus | advice applied or declined with reasons | `/compact` |
 | 5 | **Simplify** | sonnet | `/simplify` fixes applied, tests green | |
 | 6 | **Security review** | opus | `/security-review` findings fixed | |
@@ -282,8 +282,8 @@ starts from the same record.
 | 9 | **PR comments** | sonnet | Copilot reviewed; **every** thread fixed, replied to and resolved (gated) | |
 | 10 | **Sync main** | sonnet | `origin/main` merged, conflicts resolved, suite green | |
 | 11 | **Commit & push** | haiku | branch pushed | |
-| 12 | **Manual QA** | sonnet | `/sf-manual-qa` all cases pass, results on Linear | fresh session |
-| 13 | **Merge** | haiku | no open threads (gated), PR squash-merged, completion comment, Linear Done | |
+| 12 | **Manual QA** | sonnet | `/sf-manual-qa` all cases pass, results on the issue | fresh session |
+| 13 | **Merge** | haiku | no open threads (gated), PR squash-merged, completion comment, issue closed | |
 
 Models and context policy are set in `~/.software-factory/config.json` (`models`, `complexModel`,
 `context.*`).
@@ -314,7 +314,7 @@ being asked.
 | Restart a dead agent or conductor | `sf start <ID> --force` | | | Supervisor |
 | Adversarial review | `sf adversary <ID>` | | | Adversarial review stage |
 | Copilot review / list / resolve PR comments | `sf pr-copilot`, `sf pr-threads`, `sf pr-resolve` | | | PR comments stage |
-| Post manual QA results to Linear | `sf qa-report <ID> <report.json>` | | | QA stage |
+| Post manual QA results to the issue | `sf qa-report <ID> <report.json>` | | | QA stage |
 | Combined test of several features | `sf combo <project> [IDs]`, `sf combo-report` | | | |
 | See status | `sf status [<ID>]`, `sf graph <project>` | dependency tree, drawer | panel, status bar | Sidebar name 🟡/🔴/✅ + board column |
 | Close a done ticket's workspace (automatic when all its work is on GitHub) | `sf close <ID>` | ✕ on the card | **Close workspace** | |
@@ -332,33 +332,46 @@ being asked.
 | running | 🟡 | agent working on a stage |
 | needs input | 🔴 | agent waiting on you: permission prompt, or ended its turn with a question |
 | failed | ❌ | a stage reported failure (`sf stage … fail`) |
-| done | ✅ | pipeline finished, PR merged, Linear ticket Done |
+| done | ✅ | pipeline finished, PR merged, issue closed |
 
 Tickets in the same stage of the dependency tree have no dependencies on each other and can run
 in parallel (`sf ready <project> --start`, or **Start ready** in the Action Center; capped by
 `pipeline.maxParallel`).
+
+## Tickets: GitHub Issues
+
+All tickets of all projects live in one private repo (`tracker.repo`, default `<owner>/sf-tickets`):
+a project is an issue labelled `type:project` (add `sf:started` to start it), each ticket is a
+sub-issue of its project (or of a feature issue under it) titled `[SRI-12] Title`, blocked-by uses
+GitHub issue dependencies, and state is open/closed plus `sf:running` / `sf:review`. A GitHub
+Projects board with lanes Blocked, Ready, Running, Needs you and Done shows them at a glance.
+Agents read tickets with `sf issue <ID>` and create them with `sf issue create`. Linear still works
+(`tracker.kind: "linear"`).
 
 ## Setup
 
 ```bash
 npm install                        # dev only: typescript + @types/node
 node bin/sf.ts install             # links skills into ~/.claude/skills, puts sf in ~/.local/bin
-sf init --workspace <linearWorkspaceId> --team SRI --owner <github-owner>
-# Linear API key (only needed to create projects and read project status):
-pbpaste > ~/.software-factory/linear.key && chmod 600 ~/.software-factory/linear.key
+gh auth refresh -h github.com -s project,read:project   # once: lets the factory keep the board in step
+gh repo create <github-owner>/sf-tickets --private         # one repo holds every project's issues
+sf init --owner <github-owner>     # tickets live in GitHub Issues (default repo <owner>/sf-tickets)
+# Coming from Linear? Copy everything over (nothing is deleted in Linear):
+#   sf tracker migrate --dry-run && sf tracker migrate
+# Still want Linear? sf init --workspace <id> --team SRI --owner <github-owner>
 orca plugin install ./plugin       # Orca asks you to approve its access
 sf serve                           # Action Center on http://127.0.0.1:4777
 ```
 
-Requirements: Node ≥ 23.6 (runs TypeScript directly), Orca with Linear connected, `gh` signed in,
+Requirements: Node ≥ 23.6 (runs TypeScript directly), `gh` signed in (with the `project` scope for the board),
 Claude Code.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `sf watch [--dry-run\|--check]` | Bootstrap Linear projects newly in *started* status |
-| `sf project create <name>` | Create a Linear project (API key) |
+| `sf watch [--dry-run\|--check]` | Bootstrap projects newly in *started* status |
+| `sf project create <name>` | Create a project (an issue in the tickets repo) |
 | `sf project bootstrap <id>` | Repo + GitHub + Orca project + planning agent |
 | `sf plan validate\|apply <plan.json>` | Validate / create the plan's tickets and dependencies |
 | `sf graph <project>` | Dependency tree by stage, with status |
@@ -366,7 +379,7 @@ Claude Code.
 | `sf start <ID> [--force] [--project <id>]` | Workspace + agent + conductor (adopt a project-less issue with `--project`) |
 | `sf act <ID> [prompt]` | Prompt the ticket's agent in its Orca terminal (blank = continue stage) |
 | `sf stage <ID> <stage> done\|fail` | Called by the agent to report a stage |
-| `sf qa-report <ID> <report.json>` | Post QA results to the Linear ticket |
+| `sf qa-report <ID> <report.json>` | Post QA results to the issue |
 | `sf close <ID>` | Remove a done ticket's workspace |
 | `sf status [<ID>]`, `sf model <stage>` | Inspect |
 | `sf supervise`, `sf supervisor start\|status\|set` | Supervisor loop, pane, status, `--max-agents` / `--auto-start` |
@@ -378,7 +391,7 @@ Claude Code.
 ```bash
 # Projects
 sf projects                                  # list factory projects
-sf project create "<name>" --description "<max 255 chars>"   # Linear project (needs the API key above)
+sf project create "<name>" --description "<max 255 chars>"   # project (an issue in the tickets repo)
 sf project start|pause|resume <id>           # run a project stage by stage; pause / continue it
 sf project run <id>                          # run state and log (stage, pauses, QA)
 sf project replan <id> --goal "<text>"       # pause and revise the remaining plan
@@ -440,7 +453,7 @@ sf status [<ID>]    sf history <ID>    sf act <ID> "<prompt>"    sf answer <ID> 
 
 | Path | |
 | --- | --- |
-| `src/` | Deterministic core: adapters (`linear`, `orca`, `github`, `exec`), `graph`, `pipeline`, `plan`, `state`, `factory` verbs, `conductor`, `agent` loop, `server`, `cli` |
+| `src/` | Deterministic core: adapters (`github-issues`, `linear`, `orca`, `github`, `exec`), `graph`, `pipeline`, `plan`, `state`, `factory` verbs, `conductor`, `agent` loop, `server`, `cli` |
 | `web/` | Action Center UI (vanilla JS, renders untrusted ticket text with `textContent` only) |
 | `skills/` | `sf-plan-project`, `sf-stage`, `sf-manual-qa`, `sf-watch` |
 | `plugin/` | Orca plugin: sidebar panel, worker, status bar item, notifications |
@@ -457,7 +470,7 @@ orca plugin test ./plugin --json
 
 ## Design notes
 
-- **Agents think, scripts act.** Agents plan and write code. Every mutation of Linear, GitHub,
+- **Agents think, scripts act.** Agents plan and write code. Every mutation of GitHub Issues, GitHub,
   Orca or factory state goes through a deterministic `sf` verb with tests.
 - State lives in `~/.software-factory/state/{projects,tickets}/*.json`, with atomic writes under
   per-file locks, shared by the conductor, the agent, the Action Center and the plugin.
@@ -465,4 +478,4 @@ orca plugin test ./plugin --json
   prompts) combined with the factory's stage record. A turn that ends without `sf stage … done`
   is treated as a question.
 - The Action Center binds to 127.0.0.1 and refuses cross-origin or non-JSON mutations.
-- Ticket and comment text from Linear is untrusted input to every agent and to the UI.
+- Ticket and comment text from GitHub Issues is untrusted input to every agent and to the UI.

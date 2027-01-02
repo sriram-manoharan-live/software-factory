@@ -17,7 +17,7 @@ export const DEFAULT_PROMPTS: Record<StageId, string> = {
   pr_comments: 'Ask Copilot to review, then fix or answer every unresolved review thread and resolve it with `sf pr-resolve`. The stage is not done while any thread is open.',
   sync_main: 'Merge origin/main into the branch, resolve conflicts keeping both sides intent, and re-run the full test suite.',
   push: 'Commit any remaining changes and push the branch.',
-  qa: 'Run /sf-manual-qa. It executes real test cases and posts the results to the Linear ticket. Report done only when every case passes.',
+  qa: 'Run /sf-manual-qa. It executes real test cases and posts the results to the ticket. Report done only when every case passes.',
   merge: 'Only run when the automatic merge failed, usually conflicts with main: merge origin/main, resolve, run the tests, push and report done.'
 }
 

@@ -1,6 +1,6 @@
 ---
 name: sf-combo-test
-description: Software Factory combo testing. Use when invoked as `/sf-combo-test <manifest.json>` (sf combo opens it in a combo workspace) or when asked to test several feature branches together. Tests the combined branch (latest main plus each feature's PR), runs every feature's tests and their interactions, and posts a summary to each Linear ticket with `sf combo-report`.
+description: Software Factory combo testing. Use when invoked as `/sf-combo-test <manifest.json>` (sf combo opens it in a combo workspace) or when asked to test several feature branches together. Tests the combined branch (latest main plus each feature's PR), runs every feature's tests and their interactions, and posts a summary to each ticket with `sf combo-report`.
 ---
 
 # Combo test: several features together on latest main

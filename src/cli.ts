@@ -2,6 +2,9 @@
 import { pinAgent, setAgentSettings } from './agentsettings.ts'
 import { setInteract } from './autonomy.ts'
 import { promptTable } from './prompts.ts'
+import { GitHubIssues } from './github-issues.ts'
+import { Linear } from './linear.ts'
+import { migrateToGitHub } from './migrate.ts'
 import { answerDesign, askDesign, askLevelByName, parseOptions, setAskLevel } from './design.ts'
 import { handoff, handoffPath, writeHandoffNote } from './handoff.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -56,16 +59,17 @@ export const USAGE = `sf — Software Factory
 
 Setup
   sf install [--bin-dir <dir>] [--skills-dir <dir>]   Link skills into Claude Code, put sf on PATH
-  sf init --workspace <linearWorkspaceId> --team <KEY> [--owner <gh-owner>]
+  sf init --owner <gh-owner> [--repo <owner/name>]   Tickets live in GitHub Issues (default repo <owner>/sf-tickets)
+  sf init --workspace <id> --team <KEY> [--owner <gh-owner>]   Use Linear instead
   sf config                         Print the effective config (including the default prompt of every stage)
   sf prompts [stage]                Show each stage's prompt; custom ones are marked (set prompts.<stage> in config.json)
 
 Projects
   sf projects                       List factory projects
-  sf watch [--dry-run|--check]      Bootstrap Linear projects newly in "started" status
-  sf project create <name> [--description <text>]   Create a Linear project (needs API key)
+  sf watch [--dry-run|--check]      Bootstrap projects newly started (issue labelled sf:started)
+  sf project create <name> [--description <text>]   Create a project (an issue in the tickets repo)
   sf project bootstrap <projectId>  Repo + GitHub + Orca project + planning agent
-  sf project link <local-id> <linearProjectId>   Move a factory-only project into Linear
+  sf project link <local-id> <projectId>   Move a factory-only project into a tracker project
   sf project start|pause|resume <id>  Run the project stage by stage (supervisor starts each stage's tickets)
   sf project replan <id> [--goal <text>]  Pause and open the planner to revise the remaining work
   sf project run <id> [--json]      Run state and log
@@ -78,7 +82,7 @@ Projects
   sf project qa <id>                Open the final QA agent (skill sf-project-qa); starts by itself when a run finishes
   sf project qa-report <id> <report.json> [files...]   Post final QA results with screenshots/video to the summary ticket
   sf plan validate <plan.json>
-  sf plan apply <plan.json>         Create the plan's Linear tickets and dependencies
+  sf plan apply <plan.json>         Create the plan's tickets and dependencies
   sf graph <projectId> [--json]     Dependency tree by stage
   sf ready <projectId> [--start]    Tickets whose dependencies are done
 
@@ -86,7 +90,7 @@ Tickets
   sf start <ID> [--force] [--project <id>]  Workspace + agent + conductor in Orca
   sf stage <ID> <stage> done|fail [--note <text>] [--pr <url>]
   sf handoff <ID> [claude|codex|cursor]  Move a ticket to another agent (no agent: just write the note)
-  sf project add <id> <ID...>       Add existing Linear tickets to a project's dependency tree
+  sf project add <id> <ID...>       Add existing tickets to a project's dependency tree
   sf agents [--strategy cycle|spread] [--order claude,codex] [--per-agent <n>] [--switch-at <pct>]
   sf agents pin <ID> claude|codex|cursor|auto   Choose the agent a ticket starts on
   sf interact <project> [on|off]    Make a project's agents wait for your answers (default: they decide)
@@ -105,7 +109,10 @@ Tickets
   sf heal logs <id>                 Print the project's log files
   sf heal done <id> [ID...] [--note <text>]   Called by the planner: the fix tickets it created (none = nothing to fix)
   sf heal purge <id>                Delete the project's logs
-  sf qa-report <ID> <report.json>   Post QA results to the Linear ticket
+  sf issue <ID> [--json]            Show a ticket with its comments and blockers (what agents read)
+  sf issue create --title <t> [--body <text>] [--project <id>] [--estimate <n>] [--labels a,b]   Create a ticket
+  sf tracker migrate [--dry-run]    Copy every project and ticket from Linear into GitHub Issues (nothing is deleted in Linear)
+  sf qa-report <ID> <report.json>   Post QA results to the ticket
   sf close <ID>                     Remove a done ticket's workspace
   sf status [<ID>]                  Ticket status
   sf model <stage> [--ticket <ID>]  Model the pipeline uses for a stage
@@ -155,6 +162,8 @@ export interface CliHooks {
   sleep?: (ms: number) => void
   /** Kill this process if `file`'s beat goes stale (bin/sf.ts runs a watchdog thread; tests record it). */
   watchdog?: (file: string, staleMs: number) => void
+  /** The GitHub Issues tracker `sf tracker migrate` copies into (tests pass one on a fake GitHub). */
+  target?: GitHubIssues
 }
 
 /** `interact <project…> [on|off]`: have a project's agents wait for you, or run on their own. */
@@ -183,11 +192,14 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
     case 'init': {
       const path = configPath(io.env)
       const cur: Partial<FactoryConfig> = existsSync(path) ? (readJson(path) as Partial<FactoryConfig>) : {}
+      const linear = typeof flags.workspace === 'string'
       const next = {
         ...cur,
-        linear: { ...cur.linear, workspaceId: need(flags.workspace as string, '--workspace'), teamKey: need(flags.team as string, '--team') },
+        tracker: { ...cur.tracker, kind: linear ? 'linear' : 'github', ...(typeof flags.repo === 'string' ? { repo: flags.repo } : {}) },
+        ...(linear ? { linear: { ...cur.linear, workspaceId: flags.workspace, teamKey: need(flags.team as string, '--team') } } : {}),
         github: { ...cur.github, ...(typeof flags.owner === 'string' ? { owner: flags.owner } : {}) }
       }
+      if (!linear && !next.github.owner) throw new Error('missing --owner (your GitHub user or organisation)')
       mkdirSync(join(path, '..'), { recursive: true })
       writeFileSync(path, JSON.stringify(next, null, 2) + '\n')
       print(`wrote ${path}`)
@@ -231,7 +243,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       if (sub === 'create') {
         const name = need(rest.join(' '), 'project name')
         const p = await d.linear.createProject(name, typeof flags.description === 'string' ? flags.description : '')
-        print(json ? p : `created Linear project ${p.name} (${p.id}) ${p.url ?? ''}`)
+        print(json ? p : `created project ${p.name} (${p.id}) ${p.url ?? ''}`)
         return 0
       }
       if (sub === 'start' || sub === 'pause' || sub === 'resume') {
@@ -245,7 +257,7 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         const tickets = rest.slice(1)
         if (!d.store.getProject(id)) throw new Error(`unknown project: ${id}`)
         if (!tickets.length) throw new Error('missing ticket id(s)')
-        // Linear projects list their own tickets; only factory-only ones need them recorded.
+        // Tracker projects list their own tickets; only factory-only ones need them recorded.
         for (const t of tickets) if (!id.startsWith('local-')) d.linear.setProject(t, id)
         if (id.startsWith('local-')) adoptPlanTickets(d, id, tickets)
         print(`${tickets.join(', ')} added to ${id}'s dependency tree`)
@@ -310,14 +322,14 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
         return 0
       }
       if (sub === 'link') {
-        const rec = linkProject(d, need(rest[0], 'local project id'), need(rest[1], 'Linear project id'))
-        print(`linked ${rec.name} → Linear project ${rec.id}`)
+        const rec = linkProject(d, need(rest[0], 'local project id'), need(rest[1], 'project id'))
+        print(`linked ${rec.name} → project ${rec.id}`)
         return 0
       }
       if (sub === 'bootstrap') {
         const id = need(rest[0], 'projectId')
         const p = (await d.linear.listProjects()).find((x) => x.id === id)
-        if (!p) throw new Error(`Linear project ${id} not found`)
+        if (!p) throw new Error(`project ${id} not found`)
         const rec = bootstrapProject(d, p, { launchPlanner: flags['no-planner'] !== true })
         print(json ? rec : `bootstrapped ${rec.name} → ${rec.repo} at ${rec.localPath}`)
         return 0
@@ -397,6 +409,33 @@ export async function runCli(argv: string[], d: Deps, io: Io, hooks: CliHooks): 
       const r = reportStage(d, id, stage, outcome, typeof flags.note === 'string' ? flags.note : undefined, typeof flags.pr === 'string' ? flags.pr : undefined)
       print(`${id} ${stage} ${outcome} (status ${r.status})`)
       return 0
+    }
+
+    case 'issue': {
+      if (sub === 'create') {
+        const i = d.linear.createIssue({
+          title: need(typeof flags.title === 'string' ? flags.title : undefined, '--title'),
+          body: typeof flags.body === 'string' ? flags.body : '',
+          project: typeof flags.project === 'string' ? flags.project : undefined,
+          estimate: typeof flags.estimate === 'string' ? Number(flags.estimate) : undefined,
+          labels: typeof flags.labels === 'string' ? flags.labels.split(',') : undefined
+        })
+        print(json ? i : `${i.identifier} ${i.url}`)
+        return 0
+      }
+      const s = d.linear.show(need(sub, 'ticket id'))
+      if (json) return print(s), 0
+      print(`${s.issue.identifier} ${s.issue.title} [${s.issue.stateName}]\n${s.issue.url}\nblocked by: ${s.relations.map((r) => r.related).join(', ') || 'nothing'}\n\n${s.issue.description ?? ''}`)
+      for (const c of s.comments) print(`\n--- ${c.author} ${c.at}\n${c.body}`)
+      return 0
+    }
+
+    case 'tracker': {
+      if (sub !== 'migrate') throw new Error('usage: sf tracker migrate [--dry-run]')
+      const r = await migrateToGitHub(d, new Linear(d.cfg, d.run), hooks.target ?? new GitHubIssues(d.cfg, d.run), { dryRun: flags['dry-run'] === true, log: io.err, sleep: hooks.sleep ?? sleepMs })
+      print(json ? r : `${flags['dry-run'] === true ? 'would create' : 'created'} ${r.created.length}, already there ${r.skipped.length}, blocked-by links ${r.relations}, reserved numbers ${r.padded}, failed ${r.failed.length}`)
+      for (const f of r.failed) print(`failed ${f.id}: ${f.error}`)
+      return r.failed.length ? 1 : 0
     }
 
     case 'prompts': {

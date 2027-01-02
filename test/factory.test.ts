@@ -92,7 +92,7 @@ test('tickets: start guards, workspace + panes, sidebar, Linear state', () => {
   const d = seeded()
   assert.throws(() => startTicket(d, 'SRI-1'), /not bootstrapped/)
   d.world.addIssue('SRI-50', 'Orphan')
-  assert.throws(() => startTicket(d, 'SRI-50'), /no Linear project \(pass --project/)
+  assert.throws(() => startTicket(d, 'SRI-50'), /has no project \(pass --project/)
   bootstrapProject(d, { id: 'p1', name: 'Demo App', statusType: 'started' }, { launchPlanner: false })
   assert.throws(() => startTicket(d, 'SRI-2'), /blocked by SRI-1/)
 

@@ -258,7 +258,7 @@ function Projects({ projects }: { projects: ProjectRow[] }) {
             <Row gap="sm" wrap>
               <Link onPress={async () => report(p.name, await plugin.request('sf.openProject', { id: p.id }))}>Tree & docs in Orca</Link>
               <Link onPress={() => shell.openExternal(p.link)}>Project panel</Link>
-              {p.linearUrl ? <Link onPress={() => shell.openExternal(p.linearUrl as string)}>Linear</Link> : null}
+              {p.trackerUrl ? <Link onPress={() => shell.openExternal(p.trackerUrl as string)}>Issues</Link> : null}
               {p.laneLink ? <Link onPress={() => shell.openExternal(p.laneLink as string)}>{`Stage ${(p.stage as number) + 1} lane`}</Link> : null}
             </Row>
             {p.tree.length ? (
@@ -386,7 +386,7 @@ export default function Panel() {
           ))}
         </List>
       ) : (
-        <EmptyState icon="layers" title={only ? `No ${STATUS_LABEL[only].toLowerCase()} tickets` : 'No tickets yet'} description={only ? 'Pick another status, or All.' : 'Start a project in Linear, or run sf start <TICKET>.'} />
+        <EmptyState icon="layers" title={only ? `No ${STATUS_LABEL[only].toLowerCase()} tickets` : 'No tickets yet'} description={only ? 'Pick another status, or All.' : 'Start a project in the tickets repo (GitHub Issues), or run sf start <TICKET>.'} />
       )}
     </Stack>
   )

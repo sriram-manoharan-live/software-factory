@@ -21,7 +21,7 @@ export const STAGES: readonly StageDef[] = [
   { id: 'pr_comments', label: 'PR comments', goal: 'Get a Copilot review; fix and resolve every PR comment' },
   { id: 'sync_main', label: 'Sync main', goal: 'Merge latest main into the branch and resolve conflicts' },
   { id: 'push', label: 'Commit & push', goal: 'Commit and push the reviewed branch' },
-  { id: 'qa', label: 'Manual QA', goal: 'Run the manual QA skill and post results to Linear' },
+  { id: 'qa', label: 'Manual QA', goal: 'Run the manual QA skill and post results to the ticket' },
   { id: 'merge', label: 'Merge', goal: 'Mark the PR ready, merge it, and close the ticket' }
 ]
 

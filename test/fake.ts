@@ -303,7 +303,7 @@ export function tmp(prefix = 'sf-test-'): string {
   return mkdtempSync(join(tmpdir(), prefix))
 }
 
-export function makeDeps(opts: { world?: World; cfg?: Partial<FactoryConfig>; fetcher?: Fetcher; now?: () => number } = {}): Deps & { world: World } {
+export function makeDeps(opts: { world?: World; cfg?: Partial<FactoryConfig>; fetcher?: Fetcher; now?: () => number } = {}): Deps & { world: World; linear: Linear } {
   const world = opts.world ?? new World()
   const home = tmp()
   const base = defaultConfig(home)

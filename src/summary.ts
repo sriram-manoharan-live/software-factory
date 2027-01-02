@@ -1,4 +1,4 @@
-// Each project has one Linear "summary" ticket, created when it is planned. It is never worked
+// Each project has one "summary" ticket, created when it is planned. It is never worked
 // (excluded from the dependency tree); it collects the plan, every run report, and links to the
 // test assets (screenshots, logs) recorded for a run, which are kept on the project's GitHub repo
 // on a `sf-recordings` branch so they never touch main.

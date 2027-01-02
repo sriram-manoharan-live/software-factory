@@ -123,8 +123,8 @@ export interface ProjectRow {
   /** Tickets finished and in the project. */
   done: number
   total: number
-  /** The project in Linear (a factory-only project: its summary ticket). */
-  linearUrl: string | null
+  /** The project's issue in the tickets repo (a factory-only project: its summary ticket). */
+  trackerUrl: string | null
   /** Dependency tree by stage: one line per ticket (icon, id, what it waits on). */
   tree: { stage: number; tickets: string[] }[]
   /** Final QA of the whole project (null until a run finishes or it is started by hand). */
@@ -262,12 +262,12 @@ export function buildSnapshot(tickets: TicketRecord[], projects: ProjectRecord[]
   const status = Object.fromEntries(tickets.map((t) => [t.identifier, t.status]))
   const line = (id: string, deps: string[]) => `${STATUS_ICON[status[id] ?? 'blocked']} ${id}${deps.length ? ` ← ${deps.join(', ')}` : ''}`
   const mine = (p: ProjectRecord) => tickets.filter((t) => t.projectId === p.id)
-  const linearUrl = (p: ProjectRecord) => p.url ?? (p.summaryTicket ? (mine(p).find((t) => t.url?.includes('/issue/'))?.url?.replace(/\/issue\/.*$/, `/issue/${p.summaryTicket}`) ?? null) : null)
+  const trackerUrl = (p: ProjectRecord) => p.url ?? (p.summaryTicket ? (mine(p).find((t) => t.url?.includes('/issue/'))?.url?.replace(/\/issue\/.*$/, `/issue/${p.summaryTicket}`) ?? null) : null)
   const projectRows: ProjectRow[] = projects.map((p) => ({
     id: p.id,
     done: mine(p).filter((t) => t.status === 'done' || t.status === 'closed').length,
     total: p.tree ? p.tree.levels.flat().length : mine(p).length,
-    linearUrl: linearUrl(p),
+    trackerUrl: trackerUrl(p),
     name: p.name,
     state: p.run?.state ?? 'idle',
     runs: p.run?.runs ?? 0,

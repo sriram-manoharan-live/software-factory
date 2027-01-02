@@ -24,6 +24,7 @@ export const AGENT_ALLOW = [
   'Bash(gh repo view:*)',
   'Bash(sf:*)',
   'Bash(orca linear:*)',
+  'Bash(sf issue:*)',
   'Bash(npm:*)',
   'Bash(npx:*)',
   'Bash(node:*)',
@@ -33,13 +34,13 @@ export const AGENT_ALLOW = [
   'Bash(mkdir:*)'
 ]
 
-export function scaffoldFiles(projectName: string, description: string, linearUrl?: string): Record<string, string> {
+export function scaffoldFiles(projectName: string, description: string, trackerUrl?: string): Record<string, string> {
   return {
-    'README.md': `# ${projectName}\n\n${description || 'Built by the Software Factory.'}\n${linearUrl ? `\nLinear project: ${linearUrl}\n` : ''}`,
+    'README.md': `# ${projectName}\n\n${description || 'Built by the Software Factory.'}\n${trackerUrl ? `\nTickets: ${trackerUrl}\n` : ''}`,
     'CLAUDE.md': [
       `# ${projectName}`,
       '',
-      'This repository is built by the Software Factory. Each Linear ticket is worked in its own',
+      'This repository is built by the Software Factory. Each GitHub issue is worked in its own',
       'Orca workspace on its own branch and moves through the `/sf-stage` pipeline.',
       '',
       '- Report stage progress with `sf stage <TICKET> <stage> done|fail [--note ...]`.',

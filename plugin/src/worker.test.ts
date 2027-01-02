@@ -138,13 +138,13 @@ test('worker: a refused notification is logged, not fatal', async () => {
   await worker.deactivate()
 })
 
-test('snapshot gives each project its progress and Linear link, and the agent strategy', () => {
+test('snapshot gives each project its progress and issues link, and the agent strategy', () => {
   const t = (identifier: string, status: 'done' | 'ready', url?: string) => ({ identifier, projectId: 'p', title: 'x', status, stages: {}, url, updatedAt: 1 })
   const opts = { actionCenterUrl: 'http://x', compactWarnPct: 60 }
   const one = (project: object, tickets = [t('SRI-2', 'done', 'https://linear.app/w/issue/SRI-2/t'), t('SRI-3', 'ready')]) => buildSnapshot(tickets, [{ id: 'p', name: 'P', ...project }], opts, null, [{ id: 'claude', pct: 1, unavailable: null }], 'spread')
   const local = one({ summaryTicket: 'SRI-1' })
-  assert.deepEqual([local.projects[0].done, local.projects[0].total, local.projects[0].linearUrl], [1, 2, 'https://linear.app/w/issue/SRI-1'])
+  assert.deepEqual([local.projects[0].done, local.projects[0].total, local.projects[0].trackerUrl], [1, 2, 'https://linear.app/w/issue/SRI-1'])
   assert.equal(local.cycle!.strategy, 'spread')
-  assert.equal(one({ url: 'https://linear.app/w/project/p' }).projects[0].linearUrl, 'https://linear.app/w/project/p')
-  assert.equal(one({ summaryTicket: 'SRI-1', tree: { levels: [['a', 'b', 'c']], blockedBy: {} } }, []).projects[0].linearUrl, null)
+  assert.equal(one({ url: 'https://linear.app/w/project/p' }).projects[0].trackerUrl, 'https://linear.app/w/project/p')
+  assert.equal(one({ summaryTicket: 'SRI-1', tree: { levels: [['a', 'b', 'c']], blockedBy: {} } }, []).projects[0].trackerUrl, null)
 })

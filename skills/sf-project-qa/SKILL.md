@@ -1,6 +1,6 @@
 ---
 name: sf-project-qa
-description: Software Factory final QA of a whole project. Use when invoked as `/sf-project-qa <projectId>` (the factory opens it when every ticket of a project run is done, or from "Test entire project" in the Action Center or the Orca plugin), or when asked to manually test a finished project end to end. Tests every scenario for real with dummy data, records screenshots and video, and posts the results to the project's Linear summary ticket with `sf project qa-report`.
+description: Software Factory final QA of a whole project. Use when invoked as `/sf-project-qa <projectId>` (the factory opens it when every ticket of a project run is done, or from "Test entire project" in the Action Center or the Orca plugin), or when asked to manually test a finished project end to end. Tests every scenario for real with dummy data, records screenshots and video, and posts the results to the project's summary ticket with `sf project qa-report`.
 ---
 
 # Final QA of a finished project
@@ -16,7 +16,7 @@ would**, across tickets, against the project's real goals.
 - Read the project's rules first and obey them over anything below: `CLAUDE.md`,
   `CONTRIBUTING.md`, `.sf/scope.md` (goals, acceptance, safety rules, live-QA expectations).
 - `sf project report <projectId>` lists the tickets; read each one's acceptance criteria with
-  `orca linear issue <ID> --json`.
+  `sf issue <ID> --json`.
 - Write a scenario list to `.sf/qa/final/plan.md`: every user-facing flow from the scope, every
   ticket's acceptance criteria that a user can observe, and edge cases (bad input, missing data,
   errors, interruptions and resume, limits). Each scenario: name, steps, expected result.
@@ -90,7 +90,7 @@ Action Center and the plugin (exit code 2 when anything failed). Do not commit `
 
 For each failed scenario, first record it in the interaction log
 (`sf heal record <projectId> --source qa --kind ui-step --route <route> --action "<step>" --message "<expected vs actual>"`),
-then file a follow-up ticket in the project (`orca linear create`, with the
+then file a follow-up ticket in the project (`sf issue create`, with the
 steps, expected, actual and evidence links). Do not fix code in this pass. Then close the loop:
 
 ```

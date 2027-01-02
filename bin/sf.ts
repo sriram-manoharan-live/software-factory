@@ -8,6 +8,7 @@ import { runCli } from '../src/cli.ts'
 import { loadConfig } from '../src/config.ts'
 import { realRunner } from '../src/exec.ts'
 import type { Deps } from '../src/factory.ts'
+import { GitHubIssues } from '../src/github-issues.ts'
 import { Linear } from '../src/linear.ts'
 import { Orca } from '../src/orca.ts'
 import { createActionCenter } from '../src/server.ts'
@@ -16,7 +17,7 @@ import { Store } from '../src/state.ts'
 const cfg = loadConfig()
 const factoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const store = new Store(cfg.home)
-const linear = new Linear(cfg, realRunner, undefined, undefined, join(store.root, 'linear-cache.json'))
+const linear = cfg.tracker.kind === 'linear' ? new Linear(cfg, realRunner, undefined, undefined, join(store.root, 'linear-cache.json')) : new GitHubIssues(cfg, realRunner, undefined, join(store.root, 'tracker-cache.json'))
 const deps: Deps = { cfg, run: realRunner, store, linear, orca: new Orca(cfg, realRunner), factoryRoot }
 const io = { out: (s: string) => process.stdout.write(s + '\n'), err: (s: string) => process.stderr.write(s + '\n'), env: process.env }
 

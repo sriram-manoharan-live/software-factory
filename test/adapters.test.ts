@@ -303,7 +303,7 @@ test('github: slugs, scaffold, bootstrap is idempotent', () => {
   assert.equal(slugify('x'.repeat(59) + ' y'), 'x'.repeat(59))
   assert.throws(() => slugify('!!!'), /cannot derive/)
   const files = scaffoldFiles('App', '', 'https://linear')
-  assert.match(files['README.md'], /Linear project: https:\/\/linear/)
+  assert.match(files['README.md'], /Tickets: https:\/\/linear/)
   assert.match(scaffoldFiles('App', 'Desc')['README.md'], /Desc/)
   assert.deepEqual(JSON.parse(files['.claude/settings.json']).permissions.allow, AGENT_ALLOW)
 

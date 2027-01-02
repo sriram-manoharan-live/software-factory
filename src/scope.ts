@@ -7,7 +7,7 @@ import { shq, type Deps } from './factory.ts'
 import type { ProjectRecord } from './state.ts'
 import { postToSummary } from './summary.ts'
 
-/** Linear comments have a size limit: split long markdown on line boundaries. */
+/** Issue comments have a size limit: split long markdown on line boundaries. */
 export function chunk(markdown: string, max = 50_000): string[] {
   const out: string[] = []
   let cur = ''

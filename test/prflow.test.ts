@@ -73,7 +73,7 @@ test('workspaces branch off origin/main; sf pr open pushes and opens (or reuses)
   const gh = github(d)
   d.store.updateTicket('SRI-1', (x) => ({ ...x, url: undefined }))
   let r = openPr(d, 'SRI-1')
-  assert.match(d.world.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'pr' && c.args[1] === 'create')!.opts!.input!, /^Linear: SRI-1\n/)
+  assert.match(d.world.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'pr' && c.args[1] === 'create')!.opts!.input!, /^Ticket: SRI-1\n/)
   assert.deepEqual(r, { url: 'https://github.com/octo/demo/pull/1', number: 1, branch: 'sf/sri-1-scaffold', created: true, autoMerge: 'factory' })
   const pcreate = d.world.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'pr' && c.args[1] === 'create')!
   assert.deepEqual(pcreate.args.slice(0, 10), ['pr', 'create', '-R', 'octo/demo', '--base', 'main', '--head', 'sf/sri-1-scaffold', '--title', 'SRI-1: Scaffold'])

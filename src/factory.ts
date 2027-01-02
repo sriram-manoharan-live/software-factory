@@ -8,7 +8,8 @@ import { LEAN_SKIP, type FactoryConfig, type StageId } from './config.ts'
 import type { Runner } from './exec.ts'
 import { bootstrapRepo, slugify } from './github.ts'
 import { buildGraph, layoutGraph, readyTickets, type Graph, type Layout } from './graph.ts'
-import type { Linear, LinearIssue, LinearProject } from './linear.ts'
+import type { LinearIssue, LinearProject } from './linear.ts'
+import type { Tracker } from './tracker.ts'
 import { pathSelector, type Orca } from './orca.ts'
 import { contextPct, firstStage, STAGES, stageDef } from './pipeline.ts'
 import { providerPrompt } from './providers.ts'
@@ -19,7 +20,8 @@ export interface Deps {
   cfg: FactoryConfig
   run: Runner
   store: Store
-  linear: Linear
+  /** The ticket tracker (GitHub Issues by default; the field keeps its old name). */
+  linear: Tracker
   orca: Orca
   /** Absolute path of this factory checkout (for skills and the sf binary). */
   factoryRoot: string
@@ -34,7 +36,7 @@ export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 // ---------- projects ----------
 
-/** Linear projects in "started" status the factory has not seen yet. */
+/** Projects in "started" status (GitHub: labelled sf:started) the factory has not seen yet. */
 export async function detectNewProjects(d: Deps): Promise<LinearProject[]> {
   const all = await d.linear.listProjects()
   return all.filter((p) => p.statusType === 'started' && !d.store.getProject(p.id))
@@ -66,7 +68,7 @@ export function bootstrapProject(d: Deps, p: LinearProject, opts: { launchPlanne
   return rec
 }
 
-/** Record a plan's tickets for a factory-only (`local-`) project, which Linear cannot list. */
+/** Record a plan's tickets for a factory-only (`local-`) project, which the tracker cannot list. */
 export function adoptPlanTickets(d: Deps, projectId: string, identifiers: string[]): void {
   for (const id of identifiers) {
     const issue = d.linear.getIssue(id)
@@ -107,17 +109,17 @@ export function archiveTicket(d: Deps, identifier: string): void {
   }
 }
 
-/** Move a factory-only project's tickets into a real Linear project and re-key its records. */
-export function linkProject(d: Deps, localId: string, linearProjectId: string): ProjectRecord {
+/** Move a factory-only project's tickets into a real tracker project and re-key its records. */
+export function linkProject(d: Deps, localId: string, trackerProjectId: string): ProjectRecord {
   const local = d.store.getProject(localId)
   if (!local) throw new Error(`unknown project: ${localId}`)
-  if (!localId.startsWith('local-')) throw new Error(`${localId} is already a Linear project`)
+  if (!localId.startsWith('local-')) throw new Error(`${localId} is already a tracker project`)
   for (const t of d.store.listTickets(localId)) {
-    d.linear.setProject(t.identifier, linearProjectId)
-    d.store.updateTicket(t.identifier, (r) => ({ ...r, projectId: linearProjectId }))
+    d.linear.setProject(t.identifier, trackerProjectId)
+    d.store.updateTicket(t.identifier, (r) => ({ ...r, projectId: trackerProjectId }))
   }
   const { updatedAt: _u, ...rest } = local
-  return d.store.putProject({ ...rest, id: linearProjectId })
+  return d.store.putProject({ ...rest, id: trackerProjectId })
 }
 
 export function markPlanned(d: Deps, projectId: string): ProjectRecord {
@@ -165,7 +167,7 @@ export interface ProjectView {
   askLevel: AskLevel
 }
 
-/** Status of one ticket from Linear plus the factory's own record. */
+/** Status of one ticket from the tracker plus the factory's own record. */
 export function ticketStatus(issue: LinearIssue, rec: TicketRecord | null, depsDone: boolean): TicketStatus {
   if (rec && (ACTIVE.includes(rec.status) || rec.status === 'closed')) return rec.status
   if (rec?.status === 'done') return 'done'
@@ -175,8 +177,8 @@ export function ticketStatus(issue: LinearIssue, rec: TicketRecord | null, depsD
 export function projectView(d: Deps, projectId: string): ProjectView {
   const project = d.store.getProject(projectId)
   if (!project) throw new Error(`unknown project: ${projectId}`)
-  // Linear's project issues plus tickets adopted into this project with `sf start --project`.
-  // Projects with a `local-` id exist only in the factory, so Linear is not asked for them.
+  // The tracker's project issues plus tickets adopted into this project with `sf start --project`.
+  // Projects with a `local-` id exist only in the factory, so the tracker is not asked for them.
   const listed = (projectId.startsWith('local-') ? [] : d.linear.listProjectIssues(projectId)).filter((i) => i.identifier !== project.summaryTicket)
   const known = new Set(listed.map((i) => i.identifier))
   const adopted = d.store
@@ -248,7 +250,7 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
   const issue = d.linear.getIssue(identifier)
   // A project-less issue can be adopted into a factory project explicitly (or keeps its earlier one).
   issue.projectId ??= opts.project ?? existing?.projectId ?? null
-  if (!issue.projectId) throw new Error(`${identifier} has no Linear project (pass --project <factoryProjectId> to adopt it)`)
+  if (!issue.projectId) throw new Error(`${identifier} has no project (pass --project <factoryProjectId> to adopt it)`)
   const project = d.store.getProject(issue.projectId)
   if (!project?.orcaRepoId || !project.localPath) throw new Error(`project for ${identifier} is not bootstrapped; run \`sf project bootstrap ${issue.projectId}\``)
   if (!opts.force) {
@@ -262,7 +264,7 @@ export function startTicket(d: Deps, identifier: string, opts: { force?: boolean
   const wt =
     existing?.worktreePath && existing.worktreeSelector
       ? { path: existing.worktreePath }
-      : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), identifier, `origin/${d.cfg.github.baseBranch}`)
+      : d.orca.createWorktree(project.orcaRepoId, identifier.toLowerCase(), branchFor(issue), d.cfg.tracker.kind === 'linear' ? identifier : null, `origin/${d.cfg.github.baseBranch}`)
   const selector = pathSelector(wt.path)
   d.linear.setState(identifier, d.cfg.linear.states.inProgress)
   // The record (with what the agent pane should launch) must exist before either pane starts.

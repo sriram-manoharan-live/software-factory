@@ -29,6 +29,8 @@ export type ContextAction = 'none' | 'compact' | 'clear'
 
 export interface FactoryConfig {
   home: string
+  /** Where tickets live: GitHub Issues in one repo (default), or Linear. */
+  tracker: { kind: 'github' | 'linear'; repo: string; prefix: string }
   linear: {
     workspaceId: string
     teamKey: string
@@ -160,6 +162,7 @@ export interface FactoryConfig {
 export function defaultConfig(home = join(homedir(), '.software-factory')): FactoryConfig {
   return {
     home,
+    tracker: { kind: 'github', repo: '', prefix: 'SRI' },
     linear: {
       workspaceId: '',
       teamKey: '',

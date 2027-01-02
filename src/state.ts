@@ -35,7 +35,7 @@ export interface ProjectQa {
   passed?: number
   failed?: number
   summary?: string
-  /** Linear ticket the results were posted to (the project's summary ticket). */
+  /** Ticket the results were posted to (the project's summary ticket). */
   ticket?: string
   assets?: { name: string; url: string }[]
 }
@@ -73,9 +73,9 @@ export interface ProjectRecord {
   interact?: boolean
   /** Which design decisions wait for a person (overrides pipeline.askLevel). */
   askLevel?: AskLevel
-  /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask Linear). */
+  /** Dependency tree as last built by the scheduler, for the plugin (which cannot ask the tracker). */
   tree?: { levels: string[][]; blockedBy: Record<string, string[]>; titles?: Record<string, string> }
-  id: string // Linear project id
+  id: string // tracker project id
   name: string
   slug: string
   url?: string
@@ -84,7 +84,7 @@ export interface ProjectRecord {
   orcaRepoId?: string
   phase: 'detected' | 'bootstrapped' | 'planned'
   run?: ProjectRun
-  /** Linear ticket that collects the plan, run reports and test recordings (never worked). */
+  /** Ticket that collects the plan, run reports and test recordings (never worked). */
   summaryTicket?: string
   /** Scope / plan / replan agent terminals the supervisor watches (folder-trust prompts). */
   helperTerminals?: string[]

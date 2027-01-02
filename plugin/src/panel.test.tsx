@@ -196,11 +196,11 @@ test('a ticket done outside the pipeline says so instead of 0/13', async () => {
   await view.unmount()
 })
 
-test('home controls: spread agents, pick a ticket agent, project progress and Linear link', async () => {
+test('home controls: spread agents, pick a ticket agent, project progress and issues link', async () => {
   const withAgents = {
     ...snapshot,
     cycle: { current: 'claude', strategy: 'cycle', agents: [{ id: 'claude', label: 'Claude', pct: 1, unavailable: null }, { id: 'cursor', label: 'Cursor', pct: null, unavailable: 'not installed' }] },
-    projects: snapshot.projects.map((p) => (p.id === 'p1' ? { ...p, linearUrl: 'https://linear.app/x/project/p1' } : p))
+    projects: snapshot.projects.map((p) => (p.id === 'p1' ? { ...p, trackerUrl: 'https://linear.app/x/project/p1' } : p))
   }
   const sent: Record<string, unknown[]> = { pin: [], strategy: [] }
   const record = (k: string) => (input: unknown) => { sent[k].push(input); return { ok: true, message: k } }
@@ -212,7 +212,7 @@ test('home controls: spread agents, pick a ticket agent, project progress and Li
   await view.press({ text: 'Spread across agents: on' })
   assert.deepEqual(sent.strategy.at(-1), { strategy: 'cycle' })
   assert.ok(view.find({ label: /of \d+ done/ }) ?? view.find({ text: /of \d+ done/ }))
-  await view.press({ text: 'Linear' })
+  await view.press({ text: 'Issues' })
   await view.press({ text: 'Home & settings' })
   await view.post('sf.changed', { ...withAgents, tickets: snapshot.tickets.filter((x) => x.id === 'SRI-4') })
   await view.press({ text: /SRI-4 Wire the UI/ })

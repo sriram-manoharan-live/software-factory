@@ -31,7 +31,7 @@ goes on this branch; open a PR to main at the end and merge it (`gh pr create`, 
 6. **Simplify, last**: run `/simplify` over the whole repo and apply the cleanups; re-run tests.
 
 ## Follow-ups
-A finding too big to fix here becomes a Linear ticket: create it with `orca linear` in this
+A finding too big to fix here becomes a ticket: create it with `sf issue create` in this
 project, then `sf project add <projectId> <ID...>`. The factory runs those tickets next, then
 self-healing, then final QA.
 
